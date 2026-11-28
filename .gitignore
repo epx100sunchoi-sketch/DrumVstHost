@@ -24,3 +24,4 @@ analysis/
 # Latency report the app writes next to the exe
 지연 진단.txt
 Latency report.txt
+previous-exe/

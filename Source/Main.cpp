@@ -706,7 +706,7 @@ private:
         }
 
         {
-            // 고스트 노트 넣기(보통): 세게 친 스네어 앞뒤 빈 16분 자리에 약한 스네어가 더해지고, 기존 음은 그대로여야 한다
+            // 고스트 노트 넣기(보통): 세게 친 스네어 앞뒤 빈 16분 자리는 반드시 채워지고(+가끔 추가 자리), 기존 음은 그대로여야 한다
             takemidi::Rebuilt g;
             const bool ok = takemidi::addGhosts (TakeFiles::rawMidiIn (folder), info, 1, g, e);
             int quiet = 0, loud = 0;
@@ -721,8 +721,8 @@ private:
 
             log ("take midi ghosts: " + juce::String (ok ? "ok" : "FAILED " + e) + ", kept " + juce::String (g.kept)
                  + " added " + juce::String (g.added) + ", quiet snares " + juce::String (quiet) + " loud " + juce::String (loud)
-                 + (ok && g.kept == 74 && g.added >= 12 && g.added <= 60 && quiet == g.added && loud == 12
-                        ? "  [as expected]" : "  [UNEXPECTED: want kept 74, 12~60 quiet ghosts, loud 12]"));
+                 + (ok && g.kept == 74 && g.added >= 24 && g.added <= 60 && quiet == g.added && loud == 12
+                        ? "  [as expected]" : "  [UNEXPECTED: want kept 74, at least 24 quiet ghosts, loud 12]"));
         }
 
         folder.deleteRecursively();
