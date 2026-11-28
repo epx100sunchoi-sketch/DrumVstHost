@@ -929,8 +929,6 @@ const Pair pairs[] =
       "a few" },
     { "고친 MIDI",
       "Edited MIDI" },
-    { "킷 소리 다시 만듦",
-      "Rebuilt with kit" },
     { "어느 격자에 끌어당길까요?",
       "Pull the hits toward which grid?" },
     { "세기 ",

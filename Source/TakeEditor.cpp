@@ -773,8 +773,7 @@ juce::String TakeEditor::describeApplied (const juce::String& codes)
         }
         else if (bits[0] == "edited")
             out.add (K ("고친 MIDI"));
-        else if (bits[0] == "kit")
-            out.add (K ("킷 소리 다시 만듦"));
+        // "kit"(옛 기록)은 적지 않는다: 킷 변경은 들으면 바로 알 수 있다
     }
 
     return out.joinIntoString (" → ");

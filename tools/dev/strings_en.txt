@@ -492,7 +492,6 @@ MIDI 파일을 읽을 수 없습니다:\s	Cannot read the MIDI file:\s
 박자 맞추기	Fix timing
 고스트 노트	Ghost notes
 고친 MIDI	Edited MIDI
-킷 소리 다시 만듦	Rebuilt with kit
 조금	a few
 보통	some
 많이	many

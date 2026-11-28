@@ -2986,8 +2986,7 @@ void MainComponent::openTakeEditor (const juce::File& takeFolder)
                                         const auto current = TakeFiles::currentMidiIn (takeFolder);
                                         const auto source = current.existsAsFile() ? current : TakeFiles::rawMidiIn (takeFolder);
                                         return takemidi::quantizeRaw (source, info, 0.5, 0.0, out, error);
-                                    },
-                                    "kit");
+                                    });   // 킷 변경은 들으면 바로 알 수 있어 '적용된 보정'에 적지 않는다
         };
 
         editor->onAddGhosts = [safe] (int amount)
