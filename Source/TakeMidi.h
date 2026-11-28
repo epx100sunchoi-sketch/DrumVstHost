@@ -93,7 +93,8 @@ bool quantizeRaw (const juce::File& sourceMidi, const TakeInfo&, double stepBeat
 
 // sourceMidi의 연주에 약한 스네어(고스트 노트)를 더한다. 자리·세기·타이밍은 실제 드러머 연주
 // (Groove MIDI Dataset)에서 배운 분포를 따른다: 백비트 바로 옆이 가장 흔하고, 세기는 백비트의 19~38%,
-// 타이밍은 ±0.02박쯤 흔들리고, 일부는 16분 둘씩 붙는다(드래그). 같은 연주에는 늘 같은 결과가 나온다.
+// 타이밍은 ±0.02박쯤 흔들리고, 일부는 16분 둘씩 붙는다(드래그). 킥이 있는 자리는 0.8배로 덜 넣는다.
+// 같은 연주에는 늘 같은 결과가 나온다.
 // amount 0: 백비트마다 하나, 1: 둘레 두셋, 2: 촘촘히.
 // 이미 스네어가 있는 자리(둘레 0.2박)에는 넣지 않는다. 기존 음은 하나도 건드리지 않는다.
 bool addGhosts (const juce::File& sourceMidi, const TakeInfo&, int amount, Rebuilt&, juce::String& error);

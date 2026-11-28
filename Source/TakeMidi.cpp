@@ -1026,6 +1026,7 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
     };
 
     std::vector<SnareHit> snares;
+    std::vector<double> kickBeats;   // 킥: 킥이 있는 자리는 고스트를 조금 덜 넣는다(데이터 비율 0.8배)
     std::vector<double> noteBeats;   // 모든 음 켬(연주 구간·마디 판단용)
     int channel = -1;
 
@@ -1056,12 +1057,18 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
                 noteBeats.push_back (beat);
                 ++out.kept;
 
-                if (toGeneralMidi (brand, e.data[1]) == 38)
+                const int gm = toGeneralMidi (brand, e.data[1]);
+
+                if (gm == 38)
                 {
                     snares.push_back ({ beat, (int) e.data[2] });
 
                     if (channel < 0)
                         channel = e.data[0] & 0x0f;
+                }
+                else if (gm == 35 || gm == 36)
+                {
+                    kickBeats.push_back (beat);
                 }
             }
         }
@@ -1103,6 +1110,16 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
         auto h = (juce::uint32) ((juce::int64) std::llround (beat * 96.0) * 2654435761LL + (juce::int64) salt * 40503LL);
         h ^= h >> 15; h *= 2246822519u; h ^= h >> 13; h *= 3266489917u; h ^= h >> 16;
         return (double) (h & 0xffffffu) / (double) 0xffffffu;
+    };
+
+    // 킥이 있는 자리(0.1박 안)는 고스트가 0.8배로 덜 나온다(데이터: 킥 자리 12.6% vs 빈 자리 15.8%)
+    const auto kickFactor = [&] (double beat)
+    {
+        for (const double k : kickBeats)
+            if (std::abs (k - beat) < 0.1)
+                return 0.8;
+
+        return 1.0;
     };
 
     // 백비트에서 16분 off만큼 떨어진 자리에 고스트가 올 비율(데이터): 바로 뒤 +1이 가장 흔하다
@@ -1154,14 +1171,17 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
         const double snapped = std::round (s.beat * 4.0) / 4.0;
         const double base = std::abs (s.beat - snapped) <= 0.12 ? snapped : s.beat;
 
-        const int primary = hash01 (base, 10) < 0.39 ? -1 : +1;
+        const double wBefore = 0.39 * kickFactor (base - 0.25);
+        const double wAfter  = 0.61 * kickFactor (base + 0.25);
+        const int primary = hash01 (base, 10) < wBefore / (wBefore + wAfter) ? -1 : +1;
         addSpot (base + primary * 0.25);
 
         if (amount < 1)
             continue;
 
         for (int off = -4; off <= 4; ++off)
-            if (off != 0 && off != primary && hash01 (base + off * 0.25, 11) < (density - 1.0) * weightAt (off))
+            if (off != 0 && off != primary
+                && hash01 (base + off * 0.25, 11) < (density - 1.0) * weightAt (off) * kickFactor (base + off * 0.25))
                 addSpot (base + off * 0.25);
     }
 
@@ -1172,10 +1192,10 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
 
         for (const double b : chosen)
         {
-            if (hash01 (b, 12) < 0.15)
+            if (hash01 (b, 12) < 0.15 * kickFactor (b - 0.25))
                 addSpot (b - 0.25);
 
-            if (hash01 (b, 13) < 0.15)
+            if (hash01 (b, 13) < 0.15 * kickFactor (b + 0.25))
                 addSpot (b + 0.25);
         }
     }
