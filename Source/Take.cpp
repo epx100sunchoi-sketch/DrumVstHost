@@ -102,6 +102,7 @@ bool TakeInfo::load (const juce::File& folder)
     songVolume    = (float) xml->getDoubleAttribute ("songVolume", 0.7);
     latencyMs     = (float) xml->getDoubleAttribute ("latencyMs", -1.0);
     songName      = xml->getStringAttribute ("song");
+    title         = xml->getStringAttribute ("title");
     recordedAt    = juce::Time (readInt64 (*xml, "recordedAt", 0));
 
     if (const auto* edit = xml->getChildByName ("EDIT"))
@@ -145,6 +146,9 @@ bool TakeInfo::save (const juce::File& folder) const
     xml.setAttribute ("songVolume", (double) songVolume);
     xml.setAttribute ("latencyMs", (double) latencyMs);
     xml.setAttribute ("song", songName);
+
+    if (title.isNotEmpty())
+        xml.setAttribute ("title", title);
     xml.setAttribute ("recordedAt", juce::String (recordedAt.toMilliseconds()));
 
     if (edited)
@@ -179,6 +183,11 @@ bool TakeInfo::save (const juce::File& folder) const
     }
 
     return xml.writeTo (TakeFiles::infoIn (folder));
+}
+
+juce::String songPartForName (const juce::String& songName)
+{
+    return juce::File::createLegalFileName (songName).substring (0, 50).trimCharactersAtEnd (" .").trimStart();
 }
 
 bool isTakeFolder (const juce::File& folder)

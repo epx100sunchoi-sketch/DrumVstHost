@@ -67,6 +67,7 @@ public:
         }
 
         slider.setDoubleClickReturnValue (true, 0.0);
+        slider.setScrollWheelEnabled (false);   // 화면을 휠로 넘길 때 값이 바뀌지 않게
         slider.setTooltip (tooltip + K (" 더블클릭하면 고른 프리셋 값(없으면 0)으로 돌아갑니다."));
         refresh();
 
@@ -137,6 +138,12 @@ public:
 
     IconButton() : juce::Button ({}) { styleButton (*this); }
 
+    void setKeyHint (const juce::String& key)   // 글자 옆의 작은 단축키 표시
+    {
+        keyHint = key;
+        repaint();
+    }
+
     void setContent (Icon newIcon, const juce::String& newText, bool emphasised = false)
     {
         if (icon == newIcon && text == newText && strong == emphasised)
@@ -161,19 +168,30 @@ public:
         else if (highlighted)
             fill = fill.brighter (0.08f);
 
+        // 녹음은 붉은 기, 그 밖은 회색. 녹음·재생은 둥글게(큰 트랜스포트 단추), 처음으로는 네모
+        const bool recordKind = icon == Icon::record || icon == Icon::stop;
+        const float radius = icon == Icon::rewind ? 5.0f : 12.0f;
+
+        if (recordKind && ! strong)
+            fill = fill.interpolatedWith (ui::red, 0.10f);
+
         g.setColour (fill);
-        g.fillRoundedRectangle (bounds, 5.0f);
+        g.fillRoundedRectangle (bounds, radius);
 
         if (! strong)
         {
-            g.setColour (ui::outline.withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
-            g.drawRoundedRectangle (bounds, 5.0f, 1.0f);
+            g.setColour ((recordKind ? ui::red.withAlpha (0.55f) : ui::outline).withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
+            g.drawRoundedRectangle (bounds, radius, 1.0f);
         }
 
-        const auto font = ui::font (14.5f);
+        const auto font = ui::font (15.0f);
+        const auto hintFont = ui::mono (11.0f);
         const float textWidth = juce::GlyphArrangement::getStringWidth (font, text);
-        const float iconWidth = 12.0f, gap = 8.0f;
-        const float left = bounds.getCentreX() - (iconWidth + gap + textWidth) * 0.5f;
+        const float iconWidth = 12.0f, gap = text.isEmpty() ? 0.0f : 8.0f;
+        const bool showHint = keyHint.isNotEmpty() && ! strong;
+        const float hintWidth = showHint ? juce::GlyphArrangement::getStringWidth (hintFont, keyHint) + 10.0f : 0.0f;
+        const float total = iconWidth + gap + textWidth + (showHint ? 10.0f + hintWidth : 0.0f);
+        const float left = bounds.getCentreX() - total * 0.5f;
         const float cy = bounds.getCentreY();
         const auto contentColour = (strong ? juce::Colours::white : ui::text).withMultipliedAlpha (alpha);
 
@@ -184,6 +202,16 @@ public:
         g.setFont (font);
         g.drawText (text, juce::Rectangle<float> (left + iconWidth + gap, bounds.getY(), textWidth + 6.0f, bounds.getHeight()),
                     juce::Justification::centredLeft, false);
+
+        if (showHint)
+        {
+            const juce::Rectangle<float> key (left + iconWidth + gap + textWidth + 10.0f, cy - 9.0f, hintWidth, 18.0f);
+            g.setColour (ui::outline.withMultipliedAlpha (alpha));
+            g.drawRoundedRectangle (key, 3.0f, 1.0f);
+            g.setColour (ui::textDim.withMultipliedAlpha (alpha));
+            g.setFont (hintFont);
+            g.drawText (keyHint, key, juce::Justification::centred, false);
+        }
     }
 
 private:
@@ -220,7 +248,7 @@ private:
     }
 
     Icon icon = Icon::play;
-    juce::String text;
+    juce::String text, keyHint;
     bool strong = false;
 };
 

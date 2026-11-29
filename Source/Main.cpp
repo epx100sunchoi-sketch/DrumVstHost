@@ -71,9 +71,27 @@ bool runOnMessageThread (Fn&& fn)
 } // namespace
 
 //==============================================================================
+// 창 너비는 그대로 두고 높이만 바꾸게 한다. 틀 크기와 상관없이 지금 너비를 지킨다.
+struct HeightOnlyConstrainer final : public juce::ComponentBoundsConstrainer
+{
+    void checkBounds (juce::Rectangle<int>& bounds, const juce::Rectangle<int>& old, const juce::Rectangle<int>& limits,
+                      bool top, bool left, bool bottom, bool right) override
+    {
+        juce::ComponentBoundsConstrainer::checkBounds (bounds, old, limits, top, left, bottom, right);
+
+        if (! old.isEmpty() && (left || right))
+        {
+            bounds.setX (old.getX());
+            bounds.setWidth (old.getWidth());
+        }
+    }
+};
+
 class MainWindow final : public juce::DocumentWindow
 {
 public:
+    ~MainWindow() override   { setConstrainer (nullptr); }   // 멤버가 먼저 없어지므로
+
     MainWindow (Engine& engine, juce::PropertiesFile& settingsToUse)
         : juce::DocumentWindow ("Drum VST Host", ui::bg,
                                 juce::DocumentWindow::closeButton | juce::DocumentWindow::minimiseButton),
@@ -82,7 +100,9 @@ public:
         setUsingNativeTitleBar (true);
         main = new MainComponent (engine, settings);
         setContentOwned (main, true);
-        setResizable (false, false);
+        setResizable (true, false);   // 너비는 고정, 높이만 바꾼다(넘치는 내용은 가운데에서 스크롤)
+        heightOnly.setMinimumHeight (480);
+        setConstrainer (&heightOnly);
 
         const int x = settings.getIntValue ("windowX", -100000);
         const int y = settings.getIntValue ("windowY", -100000);
@@ -116,6 +136,7 @@ public:
     }
 
 private:
+    HeightOnlyConstrainer heightOnly;
     juce::PropertiesFile& settings;
     MainComponent* main = nullptr;
 };
@@ -1178,6 +1199,14 @@ private:
             for (int t = 0; t < raw.getNumTracks(); ++t)
                 for (const auto* holder : *raw.getTrack (t))
                     rawNotes += holder->message.isNoteOn() ? 1 : 0;
+
+        {
+            // 원곡을 틀고 녹음했으면 폴더 이름 끝에 곡 제목이 붙어야 한다
+            const auto part = songPartForName (info.songName);
+            const bool named = part.isEmpty() || take.getFileName().endsWith (" - " + part);
+            log ("take folder name: '" + take.getFileName() + "', song '" + info.songName + "'"
+                 + (part.isNotEmpty() && named ? "  [as expected]" : "  [UNEXPECTED: want folder ending with the song name]"));
+        }
 
         log ("midi recording: raw notes " + juce::String (rawNotes) + "/6, gm file " + juce::String (TakeFiles::midiIn (take).existsAsFile() ? "yes" : "NO")
              + ", info midi " + juce::String ((int) info.hasMidi) + ", start " + juce::String (info.midiStart, 3) + " s, "
@@ -2825,6 +2854,10 @@ public:
         if (args.contains ("--minimised"))   // 확인용 실행이 사용 중인 화면을 가리지 않게
             window->setMinimised (true);
 
+        //   --offscreen   최소화하지 않고 화면 밖에 둔다(창 크기 동작까지 확인할 때)
+        if (args.contains ("--offscreen"))
+            window->setTopLeftPosition (-5000, 40);
+
         window->getMain().setAutosave (saveOnExit);
 
         if (! args.contains ("--no-restore"))
@@ -2842,6 +2875,14 @@ public:
         //   --midi-beats 파일   연 곡에 MIDI 박자를 넣는다
         if (const auto midi = argAfter (args, "--midi-beats"); midi.isNotEmpty())
             window->getMain().openMidiBeats (juce::File (midi));
+
+        //   --setup open|closed   준비 패널을 펼치거나 접는다
+        if (const auto setup = argAfter (args, "--setup"); setup.isNotEmpty())
+            window->getMain().setSetupForTest (setup == "open");
+
+        //   --toast 녹음폴더      녹음 직후 알림을 보여 준다
+        if (const auto toast = argAfter (args, "--toast"); toast.isNotEmpty())
+            window->getMain().showToastForTest (juce::File (toast));
 
         if (args.contains ("--play"))
             engine->play();
@@ -2865,6 +2906,18 @@ public:
         //   --quit-after 초        정한 시간 뒤 정상 종료한다
         if (const auto folder = argAfter (args, "--record-folder"); folder.isNotEmpty())
             window->getMain().setRecordFolder (juce::File (folder));
+
+        //   --takes   지난 녹음 목록을 펼친다(--record-folder 뒤)
+        if (args.contains ("--takes"))
+            window->getMain().openTakesForTest();
+
+        //   --rename-take 폴더 --rename-to 이름
+        if (const auto folder = argAfter (args, "--rename-take"); folder.isNotEmpty())
+            window->getMain().renameTakeForTest (juce::File (folder.unquoted()), argAfter (args, "--rename-to").unquoted());
+
+        //   --height N   창 높이를 정한다
+        if (const auto height = argAfter (args, "--height"); height.isNotEmpty())
+            window->getMain().setHeightForTest (height.getIntValue());
 
         if (const auto take = argAfter (args, "--open-take"); take.isNotEmpty())
             callOnceAfterDelay (1500, [this, take]

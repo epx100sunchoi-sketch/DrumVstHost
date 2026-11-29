@@ -1138,6 +1138,15 @@ double normaliseClickSpeed (double speed) noexcept
 
 // 절반 빠르기에서 이 번호의 박을 치는가: 마디 첫 박부터 한 박 걸러(7/8처럼 홀수 박 마디에서도 첫 박은 늘 친다).
 // 첫 마디 첫 박 앞의 박(번호가 음수일 수도 있다)은 거기서 거슬러 센다.
+// 녹음에 적을 곡 제목. '지난 노래'에서 원본 파일 없이 연 곡은 분석 폴더의 original.wav이므로 폴더 이름("곡 이름 해시")에서 꺼낸다.
+juce::String songTitleOf (const juce::File& file)
+{
+    if (file.getFileName() == "original.wav" && file.getParentDirectory().getParentDirectory() == songcache::rootFolder())
+        return file.getParentDirectory().getFileName().dropLastCharacters (11);
+
+    return file.getFileNameWithoutExtension();
+}
+
 bool clickedAtHalfSpeed (const BeatMap& map, int index) noexcept
 {
     for (int d = juce::jmin (index, (int) map.downbeat.size() - 1); d >= 0; --d)
@@ -1562,7 +1571,15 @@ bool Engine::startRecording (const juce::File& parentFolder, juce::String& error
         preview->playing = false;
 
     const auto stamp = juce::Time::getCurrentTime().formatted ("%Y-%m-%d %H.%M.%S");
-    const auto folder = parentFolder.getChildFile (lang::pick ("연주 ", "Take ") + stamp);
+    const auto title = hasSong() ? songTitleOf (songFile) : juce::String();
+
+    // 폴더 이름: "연주 <날짜 시각> - <원곡>". 날짜가 앞이라 이름순이 곧 시간순인 것은 그대로다.
+    auto folderName = lang::pick ("연주 ", "Take ") + stamp;
+
+    if (const auto part = songPartForName (title); part.isNotEmpty())
+        folderName << " - " << part;
+
+    const auto folder = parentFolder.getChildFile (folderName);
 
     if (! folder.createDirectory())
     {
@@ -1617,7 +1634,7 @@ bool Engine::startRecording (const juce::File& parentFolder, juce::String& error
     recordInfo.drumVolume = drum.mute.load() ? 0.0f : drum.volume.load();
     recordInfo.songVolume = song.mute.load() ? 0.0f : song.volume.load();
     recordInfo.latencyMs  = getEstimatedLatencyMs();
-    recordInfo.songName   = hasSong() ? songFile.getFileNameWithoutExtension() : juce::String();
+    recordInfo.songName   = title;
     recordInfo.recordedAt = juce::Time::getCurrentTime();
 
     // 연주 MIDI: 칸을 미리 잡고 원곡 박·메트로놈 시점·지연·모듈 종류를 적어 둔다(오디오 스레드는 아직 쓰지 않는다)

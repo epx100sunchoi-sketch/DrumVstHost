@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(DrumVstHost VERSION 0.2.10 LANGUAGES C CXX)
+project(DrumVstHost VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -36,6 +36,9 @@ juce_add_binary_data(DrumVstHostAssets SOURCES
     assets/icons/languages.svg
     assets/icons/layout-grid.svg
     assets/icons/music.svg
+    assets/icons/pencil.svg
+    assets/icons/play.svg
+    assets/icons/trash.svg
     assets/icons/settings.svg
     assets/icons/sliders-horizontal.svg
     assets/icons/timer.svg

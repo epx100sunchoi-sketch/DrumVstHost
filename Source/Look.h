@@ -28,6 +28,20 @@ juce::Font mono (float height, bool medium = false);  // 시간·BPM 같은 숫�
 
 // 버튼 글자 왼쪽에 작은 아이콘(assets/icons의 Lucide 이름: "folder-open" 등)을 단다. Look이 그린다.
 void setButtonIcon (juce::Button&, const char* lucideName);
+
+// 하는 일에 따라 단추 모양을 달리한다(Look이 그린다).
+enum class ButtonKind
+{
+    plain,     // 보통: 네모
+    pill,      // 알약: 켜고 끄는 연습 도구, 소리 확인(패드 치기)
+    soft,      // 주황 틴트: 그 줄의 주된 일(다듬기)
+    ghost,     // 테두리 없는 흰 단추: 가끔 쓰는 일(폴더·설정)
+    icon,      // 아이콘만, 테두리 없음(이름 변경)
+    danger,    // 아이콘만, 올리면 빨강(삭제)
+    round      // 동그란 아이콘 단추(들어보기)
+};
+
+void setButtonKind (juce::Button&, ButtonKind);
 }
 
 // Windows 제목 표시줄을 어두운 색으로 바꾼다(Platform.cpp).

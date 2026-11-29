@@ -8,6 +8,7 @@
 #include "AnalysisTools.h"
 
 class WaveformView;
+class TakesPanel;
 class ChannelRow;
 class IconButton;
 class ToolWindow;
@@ -15,7 +16,8 @@ class TakeEditor;
 class ProcessJob;
 
 //==============================================================================
-// 화면 전체. 위에서 아래로 ① 드럼 연결 → ② 드럼 소리 → ③ 원곡 → ④ 볼륨 맞추기 순서다.
+// 화면 전체. 사용 순서를 따라 흐른다: 위 상태 줄 → ① 준비(드럼·장치·플러그인, 끝나면 접힘) → ② 원곡·연습 도구 →
+// ③ 볼륨 → 녹음 직후 알림 → 맨 아래 트랜스포트(재생·녹음).
 class MainComponent final : public juce::Component,
                             public juce::FileDragAndDropTarget,
                             private juce::Timer
@@ -42,11 +44,19 @@ public:
     juce::Component* openMidiMonitorForTest();   // 확인용: '신호 보기' 창을 열고 예시 신호(약해서 버린 탐 포함)를 넣는다
     void offerToolInstallForTest (bool separation)  { offerToolInstall (separation); }        // 확인용: 패드 맞추기 창을 열고(예시 값을 넣어) 그 내용을 돌려준다
     void startRecordingForTest();                // 확인용: 녹음 버튼을 누른 것과 같다
-    void stopRecordingForTest();
+    void stopRecordingForTest();                 // 확인용: 녹음을 끝내고 다듬기 창을 연다
+    void setSetupForTest (bool open)             { setupChoice = open; layoutChanged(); }   // 확인용
+    void showToastForTest (const juce::File& take)   { showRecordedToast (take, 208.0); }    // 확인용
+    void renameTakeForTest (const juce::File& take, const juce::String& name)   // 확인용
+    {
+        applyTakeName (take, take.getFileName().upToFirstOccurrenceOf (" - ", false, false), name);
+    }
+    void openTakesForTest()                      { if (! takesOpen) toggleTakes(); }         // 확인용
+    void setHeightForTest (int height)           { userHeight = height; layoutChanged(); }   // 확인용
 
     void paint (juce::Graphics&) override;
     void resized() override;
-    bool keyPressed (const juce::KeyPress&) override;
+    bool keyPressed (const juce::KeyPress&) override;   // 스페이스 = 재생, Backspace = 처음으로, R = 녹음
     void mouseUp (const juce::MouseEvent&) override;
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
@@ -87,7 +97,15 @@ private:
     void togglePlay();
     void toggleRecording();
     void finishRecording();
-    void showRecordingsMenu();
+    void toggleTakes();      // '지난 녹음' 펼치기·접기(설정과는 하나만 펼친다)
+    void refreshTakes();
+    void chooseRecordFolder();
+    bool releaseTake (const juce::File& folder);   // 바꾸거나 지우기 전에: 작업 중이면 false, 열린 다듬기 창은 닫는다
+    void renameTake (const juce::File& folder);
+    void applyTakeName (const juce::File& folder, const juce::String& prefix, const juce::String& name);
+    void deleteTake (const juce::File& folder);
+    std::unique_ptr<TakesPanel> takesPanel;
+    bool takesOpen = false;
     void browseForTake();
     void closeTakeEditor();
 
@@ -168,8 +186,49 @@ private:
     juce::PropertiesFile& settings;
     juce::TooltipWindow tooltips { this, 700 };
 
-    juce::Rectangle<int> sections[4];
-    juce::Rectangle<int> midiRow, deviceRow, latencyRow, bufferTextArea, testLabelArea;
+    // 준비(설정) 패널: 펼치거나 접는다. 안쪽 좌표는 패널 기준.
+    struct Panel final : public juce::Component
+    {
+        std::function<void (juce::Graphics&)> painter;
+        void paint (juce::Graphics& g) override   { if (painter != nullptr) painter (g); }
+    };
+
+    Panel setupPanel;
+    juce::TextButton setupButton;
+    bool setupShownReady = false;       // 준비 끝(드럼·소리 장치·플러그인)으로 본 상태. 잠깐 끊겨도 바로 바뀌지 않게
+    int setupChangeSeconds = 0;
+    std::optional<bool> setupChoice;    // 사용자가 '설정'·'설정 접기'를 누른 경우
+    bool setupReadyNow() const;
+    bool isSetupOpen() const;
+    void updateSetupState();            // 1초마다: 준비가 끝나면 접고, 빠진 것이 생기면 펼친다
+    void layoutChanged();               // 높이를 다시 재고 다시 놓는다
+    void paintSetup (juce::Graphics&);
+
+    // 가운데(준비·원곡·볼륨·지난 녹음)는 스크롤된다. 위 상태 줄과 아래 녹음 알림·재생 줄은 늘 보인다.
+    juce::Viewport scroller;
+    Panel body;
+    void paintBody (juce::Graphics&);
+    int getBodyHeight() const;
+    int getFitHeight() const;           // 화면에 들어가는 가장 큰 높이
+    int userHeight = 0;                 // 사용자가 창 높이를 직접 정한 값(0이면 내용·화면에 맞춘다)
+    int autoHeight = 0;                 // 앱이 마지막으로 정한 높이(다르면 사용자가 바꾼 것)
+
+    // '지난 녹음'은 재생 줄 아래로 펼친다: 창이 아래로 늘어나고 재생·녹음 단추 자리는 그대로다.
+    // 화면 아래 공간이 모자라면 목록만 그 안에서 스크롤된다.
+    juce::Viewport takesScroller;
+    int baseHeight = 0;                 // 목록을 뺀 높이(맨 위 ~ 재생 줄 아래)
+    int takesShown = 0;                 // 목록에 준 높이(접었으면 0)
+
+    // 녹음 직후 알림(바로 다듬기 창을 열지 않고 여기서 고른다)
+    juce::File toastTake;
+    juce::String toastText;
+    juce::TextButton toastEditButton, toastPlayButton, toastCloseButton;
+    void showRecordedToast (const juce::File& take, double seconds);
+    void hideToast();
+
+    juce::Rectangle<int> midiRow, deviceRow, latencyRow, pluginRow, testRow, bufferTextArea, testLabelArea;
+    juce::Rectangle<int> barArea, barLedArea, songArea, volumeArea, toastArea, transportArea;
+    int barTextRight = 0;
 
     // ① 드럼 연결
     juce::TextButton settingsButton, driverButton, monitorButton, padButton, languageButton;

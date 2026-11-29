@@ -122,7 +122,7 @@ PC에 설치된 VST3 악기(SSD 5.5, BFD 3.5 등) 중에서 드럼 소리를 낼
 재생	Play
 원곡을 재생하거나 잠시 멈춥니다. (스페이스바)	Plays or pauses the song. (Space bar)
 처음으로	To start
-곡의 맨 앞으로 돌아갑니다.	Returns to the beginning of the song.
+곡의 맨 앞으로 돌아갑니다. (Backspace)	Returns to the beginning of the song. (Backspace)
 지난 녹음	Past takes
 녹음한 연주를 다시 열어 볼륨과 타이밍을 다듬거나, 녹음 폴더를 엽니다.	Reopen a recorded take to adjust volume and timing, or open the recordings folder.
 녹음	Record
@@ -196,7 +196,6 @@ VST3 플러그인이 들어 있는 폴더 고르기	Choose a folder containing V
 녹음이 너무 짧습니다.	The recording is too short.
 녹음했습니다 (	Recorded (
 아직 녹음한 연주가 없습니다	No recorded takes yet
-다듬을 녹음 고르기	Choose a take to edit
 다른 녹음 열기…	Open another take…
 녹음 폴더 열기	Open recordings folder
 저장 위치 바꾸기…	Change save location…
@@ -296,7 +295,7 @@ WAV 파일을 쓸 수 없습니다.	Could not write the WAV file.
  녹음	 take
 들어보기	Listen
 지금 값으로 섞은 소리를 들어 봅니다. (스페이스바)	Plays the mix with the current values. (Space bar)
-남길 구간의 처음으로 돌아갑니다.	Returns to the start of the kept range.
+남길 구간의 처음으로 돌아갑니다. (Backspace)	Returns to the start of the kept range. (Backspace)
 구간 원래대로	Reset range
 앞뒤로 자른 것을 없애고 녹음 전체를 남깁니다.	Removes the trimming and keeps the whole take.
 드럼 볼륨입니다. 처음 값은 녹음할 때와 같습니다. 더블클릭하면 처음 값으로 돌아갑니다.	Drum volume. It starts at the value used while recording. Double-click to return to it.
@@ -547,3 +546,31 @@ MIDI 박자 넣기	Use MIDI beats
 고스트 노트를 빼는 중…	Removing ghost notes…
 뺄 고스트 노트가 없습니다.	There are no ghost notes to remove.
  더블클릭하면 고른 프리셋 값(없으면 0)으로 돌아갑니다.	 Double-click to return to the chosen preset (or 0).
+드럼 연결·소리 장치·플러그인 설정을 펼치거나 접습니다. 준비가 끝나면 저절로 접힙니다.	Shows or hides the drum, audio device and plugin setup. It folds away by itself once everything is ready.
+방금 녹음을 다듬기 창에서 엽니다.	Open the take you just recorded in the Edit take window.
+다듬기	Edit take
+방금 녹음한 믹스를 기본 재생기로 듣습니다.	Play the mix you just recorded in your default player.
+이 알림을 닫습니다.	Close this notice.
+지금 들리는 소리를 녹음합니다. 곡이 있으면 재생도 함께 시작하고, 끝나면 아래에 '다듬기'가 나타납니다. (R)	Records what you hear. With a song loaded it starts playing too; when you stop, an 'Edit take' button appears below. (R)
+설정 접기	Hide setup
+설정	Setup
+녹음 저장됨 · 	Recording saved · 
+드럼을 연결해 주세요	Connect your drum kit
+소리 장치를 골라 주세요	Choose an audio device
+준비	Setup
+패드를 치면 위의 불이 깜빡입니다	The light at the top blinks when you hit a pad
+삭제	Delete
+녹음 이름을 바꿉니다.	Rename this take.
+녹음을 휴지통으로 보냅니다.	Move this take to the Recycle Bin.
+작업 중인 녹음은 바꿀 수 없습니다.	This take is being processed and cannot be changed now.
+날짜 뒤에 붙는 이름입니다.	The name after the date.
+바꾸기	Rename
+이름을 바꾸지 못했습니다. 녹음 파일을 쓰는 프로그램(재생기 등)을 닫고 다시 해 보세요.	Could not rename it. Close any program using the take files (such as a media player) and try again.
+녹음 삭제	Delete take
+\n\n이 녹음을 휴지통으로 보낼까요? 휴지통에서 되살릴 수 있습니다.	\n\nMove this take to the Recycle Bin? You can restore it from there.
+휴지통으로 보내기	Move to Recycle Bin
+삭제하지 못했습니다. 녹음 파일을 쓰는 프로그램(재생기 등)을 닫고 다시 해 보세요.	Could not delete it. Close any program using the take files (such as a media player) and try again.
+이름 변경	Rename
+녹음 이름 변경	Rename take
+녹음한 믹스를 기본 재생기로 듣습니다.	Play the recorded mix in your default player.
+드럼 킷	Drum kit

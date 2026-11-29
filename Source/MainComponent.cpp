@@ -8,7 +8,7 @@
 namespace
 {
 constexpr int contentLeft = 62, sidePad = 24;
-constexpr int section1Height = 156, section2Height = 118, section3Height = 256;
+constexpr int barHeight = 52, setupHeight = 262, songHeight = 200, toastHeight = 60, transportHeight = 76;
 const char* const separationModel = "htdemucs";
 
 juce::String lastLineOf (const juce::String& output)
@@ -183,7 +183,7 @@ juce::String describeTakeFolder (const juce::File& folder)
     return juce::String (t.getMonth() + 1) + K ("월 ") + juce::String (t.getDayOfMonth()) + K ("일 ")
          + juce::String (t.getHours()).paddedLeft ('0', 2) + ":" + juce::String (t.getMinutes()).paddedLeft ('0', 2)
          + "   (" + clockText (info.getLengthSeconds()) + ")"
-         + (info.songName.isNotEmpty() ? "   " + info.songName : juce::String());
+         + (info.displayName().isNotEmpty() ? "   " + info.displayName() : juce::String());
 }
 
 // Yamaha Steinberg USB 드라이버 창의 Mode ↔ 레지스트리 LatencyMode(HKCU\Software\Yamaha\Yamaha Steinberg USB Driver).
@@ -281,6 +281,145 @@ private:
 
 //==============================================================================
 // 원곡 파형. 지나간 부분은 강조색으로 칠하고, 누르거나 끌면 그 위치로 이동한다.
+//==============================================================================
+// '지난 녹음' 펼침 목록: 최근 녹음마다 다듬기·들어보기, 아래 줄에 다른 녹음 열기·녹음 폴더·저장 위치.
+class TakesPanel final : public juce::Component
+{
+public:
+    static constexpr int maxRows = 12, rowHeight = 32;
+
+    std::function<void (const juce::File&)> onEdit, onPlay, onRename, onDelete;
+    std::function<void()> onBrowse, onOpenFolder, onChangeFolder;
+
+    TakesPanel()
+    {
+        const auto setup = [this] (juce::TextButton& button, const char* text, std::function<void()>& callback)
+        {
+            button.setButtonText (K (text));
+            styleButton (button);
+            ui::setButtonKind (button, ui::ButtonKind::ghost);
+            button.onClick = [&callback] { if (callback != nullptr) callback(); };
+            addAndMakeVisible (button);
+        };
+
+        setup (browseButton, "다른 녹음 열기…", onBrowse);
+        setup (folderButton, "녹음 폴더 열기", onOpenFolder);
+        setup (changeButton, "저장 위치 바꾸기…", onChangeFolder);
+        ui::setButtonIcon (browseButton, "history");
+        ui::setButtonIcon (folderButton, "folder-open");
+        ui::setButtonIcon (changeButton, "archive");
+    }
+
+    void setTakes (const juce::Array<juce::File>& takes)
+    {
+        rows.clear();
+
+        for (int i = 0; i < takes.size() && i < maxRows; ++i)
+        {
+            auto* row = rows.add (new Row());
+            row->folder = takes[i];
+            row->text = describeTakeFolder (takes[i]);
+            row->edit.setButtonText (K ("다듬기"));
+            row->play.setButtonText (K ("들어보기"));
+            styleButton (row->edit);
+            styleButton (row->play, K ("녹음한 믹스를 기본 재생기로 듣습니다."));
+            ui::setButtonKind (row->edit, ui::ButtonKind::soft);
+            ui::setButtonIcon (row->edit, "sliders-horizontal");
+            ui::setButtonKind (row->play, ui::ButtonKind::round);
+            ui::setButtonIcon (row->play, "play");
+            ui::setButtonKind (row->rename, ui::ButtonKind::icon);
+            ui::setButtonIcon (row->rename, "pencil");
+            ui::setButtonKind (row->remove, ui::ButtonKind::danger);
+            ui::setButtonIcon (row->remove, "trash");
+            row->edit.onClick = [this, folder = row->folder] { if (onEdit != nullptr) onEdit (folder); };
+            row->play.onClick = [this, folder = row->folder] { if (onPlay != nullptr) onPlay (folder); };
+            row->rename.setButtonText (K ("이름 변경"));
+            row->remove.setButtonText (K ("삭제"));
+            styleButton (row->rename, K ("녹음 이름을 바꿉니다."));
+            styleButton (row->remove, K ("녹음을 휴지통으로 보냅니다."));
+            row->rename.onClick = [this, folder = row->folder] { if (onRename != nullptr) onRename (folder); };
+            row->remove.onClick = [this, folder = row->folder] { if (onDelete != nullptr) onDelete (folder); };
+
+            for (auto* button : { &row->edit, &row->play, &row->rename, &row->remove })
+                addAndMakeVisible (button);
+        }
+
+        resized();
+        repaint();
+    }
+
+    int getIdealHeight() const   { return 8 + juce::jmax (1, rows.size()) * rowHeight + 8 + 30 + 12; }
+
+    void paint (juce::Graphics& g) override
+    {
+        g.setColour (ui::line);
+        g.fillRect (0, 0, getWidth(), 1);
+        g.setFont (ui::font (14.5f));
+
+        if (rows.isEmpty())
+        {
+            g.setColour (ui::textDim);
+            g.drawText (K ("아직 녹음한 연주가 없습니다"), contentLeft, 8, getWidth() - contentLeft - sidePad, rowHeight,
+                        juce::Justification::centredLeft);
+        }
+
+        for (int i = 0; i < rows.size(); ++i)
+        {
+            const int y = 8 + i * rowHeight;
+
+            if (i > 0)
+            {
+                g.setColour (ui::line);
+                g.fillRect (contentLeft, y, getWidth() - contentLeft - sidePad, 1);
+            }
+
+            g.setColour (ui::text);
+            g.drawText (rows[i]->text, contentLeft, y, rows[i]->play.getX() - contentLeft - 10, rowHeight,
+                        juce::Justification::centredLeft);
+        }
+    }
+
+    void resized() override
+    {
+        const int right = getWidth() - sidePad;
+
+        for (int i = 0; i < rows.size(); ++i)
+        {
+            const int y = 8 + i * rowHeight + 3;
+            int x = right;
+            const int editWidth = juce::jmax (88, juce::GlyphArrangement::getStringWidthInt (ui::font (14.5f), rows[i]->edit.getButtonText()) + 48);
+
+            for (auto [button, width, gap] : { std::tuple<juce::TextButton*, int, int> { &rows[i]->remove, 28, 4 },
+                                               { &rows[i]->rename, 28, 14 }, { &rows[i]->edit, editWidth, 10 }, { &rows[i]->play, 28, 0 } })
+            {
+                button->setBounds (x - width, y - 1, width, rowHeight - 4);
+                x -= width + gap;
+            }
+        }
+
+        int x = contentLeft;
+        const int y = 8 + juce::jmax (1, rows.size()) * rowHeight + 8;
+
+        for (auto* button : { &browseButton, &folderButton, &changeButton })
+        {
+            const int width = juce::GlyphArrangement::getStringWidthInt (ui::font (14.5f), button->getButtonText()) + 50;
+            button->setBounds (x, y, width, 30);
+            x += width + 8;
+        }
+    }
+
+private:
+    struct Row
+    {
+        juce::File folder;
+        juce::String text;
+        juce::TextButton edit, play, rename, remove;
+    };
+
+    juce::OwnedArray<Row> rows;
+    juce::TextButton browseButton, folderButton, changeButton;
+};
+
 class WaveformView final : public juce::Component,
                            private juce::ChangeListener
 {
@@ -409,6 +548,7 @@ public:
         volume.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
         volume.setRange (0.0, 100.0, 1.0);
         volume.setDoubleClickReturnValue (true, defaultVolume);
+        volume.setScrollWheelEnabled (false);   // 화면을 휠로 넘길 때 값이 바뀌지 않게
         volume.setValue (std::round ((double) settings.volume.load() * 100.0), juce::dontSendNotification);
         volume.setMouseClickGrabsKeyboardFocus (false);
         volume.setWantsKeyboardFocus (false);
@@ -894,7 +1034,7 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     styleButton (monitorButton, K ("드럼 모듈에서 받은 신호(패드마다 음 번호·세기, 하이햇 페달, 초크)를 보여 줍니다. "
                                    "특정 패드가 엉뚱하게 나거나 안 날 때 어떤 번호가 오는지 확인합니다."));
     monitorButton.onClick = [this] { showMidiMonitor(); };
-    addAndMakeVisible (monitorButton);
+    setupPanel.addAndMakeVisible (monitorButton);
 
     // 화면 언어 바꾸기: 다른 언어의 이름을 그 언어로 보여 준다(다시 켜면 적용).
     languageButton.setButtonText (lang::isEnglish() ? juce::String::fromUTF8 ("한국어") : juce::String ("English"));
@@ -914,28 +1054,28 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     styleButton (padButton, K ("어떤 전자드럼이든 쓸 수 있게, 패드를 하나씩 쳐서 드럼 VST의 소리(Kick·Snare·Hi-hat…)에 맞춥니다. "
                                "패드가 엉뚱한 소리를 내거나 소리가 안 날 때 씁니다. 색이 켜져 있으면 배치를 쓰는 중입니다."));
     padButton.onClick = [this] { showPadMap(); };
-    addAndMakeVisible (padButton);
+    setupPanel.addAndMakeVisible (padButton);
 
     settingsButton.setButtonText (K ("소리 장치 설정"));
     styleButton (settingsButton, K ("소리가 나올 장치를 고르고, 소리가 늦거나 끊길 때 조절합니다."));
     settingsButton.onClick = [this] { showSettings(); };
-    addAndMakeVisible (settingsButton);
+    setupPanel.addAndMakeVisible (settingsButton);
 
     styleLabel (latencyLabel, 16.0f, ui::text);
     latencyLabel.setInterceptsMouseClicks (true, false);
     latencyLabel.setTooltip (describeLatency());   // 장치가 열리면 내역으로 바뀐다(slowRefresh)
-    addAndMakeVisible (latencyLabel);
+    setupPanel.addAndMakeVisible (latencyLabel);
 
     bufferBox.setMouseClickGrabsKeyboardFocus (false);
     bufferBox.setWantsKeyboardFocus (false);
     bufferBox.setTooltip (K ("버퍼 크기입니다. 작을수록 빠르고, 너무 작으면 소리가 끊깁니다."));
     bufferBox.onChange = [this] { bufferChosen(); };
-    addChildComponent (bufferBox);
+    setupPanel.addChildComponent (bufferBox);
 
     driverButton.setButtonText (K ("버퍼 바꾸기"));
     styleButton (driverButton, bufferAdviceLong (engine.getAudioDeviceType(), engine.getAudioDeviceName()));   // 장치가 바뀌면 다시 쓴다
     driverButton.onClick = [this] { openDriverPanel(); };
-    addChildComponent (driverButton);
+    setupPanel.addChildComponent (driverButton);
 
     fastButton.setButtonText (K ("더 빠르게"));
     fastButton.setColour (juce::TextButton::buttonOnColourId, ui::accent);
@@ -945,7 +1085,7 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
                                 "알아채지 못합니다. 탐을 쳐 보고 자글거리면 한 단계 낮추세요(DTX-PRO에서는 3ms까지 괜찮았고 4ms는 자글거렸습니다). 드라이버 창에서 Mode를 "
                                 "고르고 OK를 누르면 그 Mode로 바뀝니다. 같은 드라이버를 쓰는 다른 프로그램(DAW 등)에도 적용됩니다."));
     fastButton.onClick = [this] { showFasterMenu(); };
-    addChildComponent (fastButton);
+    setupPanel.addChildComponent (fastButton);
 
     // ② 드럼 소리
     pluginBox.setTextWhenNothingSelected (K ("드럼 소리 플러그인을 고르세요"));
@@ -955,12 +1095,12 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     pluginBox.setTooltip (K ("PC에 설치된 VST3 악기(SSD 5.5, BFD 3.5 등) 중에서 드럼 소리를 낼 것을 고릅니다. "
                              "플러그인을 바꿔도 각 플러그인의 킷과 설정은 따로 기억됩니다."));
     pluginBox.onChange = [this] { pluginChosen(); };
-    addAndMakeVisible (pluginBox);
+    setupPanel.addAndMakeVisible (pluginBox);
 
     editorButton.setButtonText (K ("드럼 킷 고르기"));
     styleButton (editorButton, K ("플러그인 창을 열어 드럼 킷과 MIDI 맵을 고르고 소리를 바꿉니다."));
     editorButton.onClick = [this] { showPluginWindow(); };
-    addAndMakeVisible (editorButton);
+    setupPanel.addAndMakeVisible (editorButton);
 
     const auto setupTestButton = [this] (juce::TextButton& button, const char* text, int note)
     {
@@ -975,26 +1115,71 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     setupTestButton (hatButton, "하이햇", 42);
 
     styleLabel (drumStatus, 13.5f, ui::textDim);
-    addAndMakeVisible (drumStatus);
+    setupPanel.addAndMakeVisible (drumStatus);
+
+    setupPanel.painter = [this] (juce::Graphics& g) { paintSetup (g); };
+    body.addChildComponent (setupPanel);
+
+    body.painter = [this] (juce::Graphics& g) { paintBody (g); };
+    scroller.setViewedComponent (&body, false);
+    scroller.setScrollBarsShown (true, false);
+    scroller.setScrollBarThickness (8);
+    scroller.setWantsKeyboardFocus (false);   // 스페이스·Backspace·R은 메인 화면이 받는다
+    addAndMakeVisible (scroller);
+
+    styleButton (setupButton, K ("드럼 연결·소리 장치·플러그인 설정을 펼치거나 접습니다. 준비가 끝나면 저절로 접힙니다."));
+    setupButton.onClick = [this]
+    {
+        setupChoice = ! isSetupOpen();
+        layoutChanged();
+
+        if (isSetupOpen())
+            scroller.setViewPosition (0, 0);
+    };
+    addAndMakeVisible (setupButton);
+
+    styleButton (toastEditButton, K ("방금 녹음을 다듬기 창에서 엽니다."));
+    toastEditButton.setButtonText (K ("다듬기"));
+    toastEditButton.setColour (juce::TextButton::buttonColourId, ui::accent);
+    toastEditButton.setColour (juce::TextButton::textColourOffId, ui::onAccent);
+    toastEditButton.onClick = [this]
+    {
+        const auto take = toastTake;
+        hideToast();
+        openTakeEditor (take);
+    };
+    styleButton (toastPlayButton, K ("방금 녹음한 믹스를 기본 재생기로 듣습니다."));
+    toastPlayButton.setButtonText (K ("들어보기"));
+    toastPlayButton.onClick = [this]
+    {
+        if (const auto mix = dataChild (toastTake, "믹스.wav", "mix.wav"); mix.existsAsFile())
+            mix.startAsProcess();
+    };
+    styleButton (toastCloseButton, K ("이 알림을 닫습니다."));
+    toastCloseButton.setButtonText (juce::String::fromUTF8 ("\xc3\x97"));
+    toastCloseButton.onClick = [this] { hideToast(); };
+
+    for (auto* b : { &toastEditButton, &toastPlayButton, &toastCloseButton })
+        addChildComponent (b);
 
     // ③ 원곡과 녹음
     openSongButton.setButtonText (K ("파일 열기"));
     styleButton (openSongButton, K ("같이 연주할 음악 파일을 고릅니다."));
     openSongButton.onClick = [this] { browseForSong(); };
-    addAndMakeVisible (openSongButton);
+    body.addAndMakeVisible (openSongButton);
 
     pastSongsButton.setButtonText (K ("지난 노래"));
     styleButton (pastSongsButton, K ("전에 열었던 노래 목록입니다. 찾아 둔 박자와 드럼 뺀 소리를 기다림 없이 그대로 다시 쓰고, 지우기도 여기서 합니다."));
     pastSongsButton.onClick = [this] { showPastSongsMenu(); };
-    addAndMakeVisible (pastSongsButton);
+    body.addAndMakeVisible (pastSongsButton);
 
     styleLabel (songName, 15.5f, ui::textDim);
     songName.setText (K ("아직 고른 곡이 없습니다"), juce::dontSendNotification);
-    addAndMakeVisible (songName);
+    body.addAndMakeVisible (songName);
 
     waveform = std::make_unique<WaveformView> (engine.getThumbnail());
     waveform->onSeek = [this] (double seconds) { engine.setPosition (seconds); };
-    addAndMakeVisible (*waveform);
+    body.addAndMakeVisible (*waveform);
 
     playButton = std::make_unique<IconButton>();
     playButton->setContent (IconButton::Icon::play, K ("재생"));
@@ -1004,12 +1189,12 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
 
     rewindButton = std::make_unique<IconButton>();
     rewindButton->setContent (IconButton::Icon::rewind, K ("처음으로"));
-    rewindButton->setTooltip (K ("곡의 맨 앞으로 돌아갑니다."));
+    rewindButton->setTooltip (K ("곡의 맨 앞으로 돌아갑니다. (Backspace)"));
     rewindButton->onClick = [this] { engine.rewind(); };
     addAndMakeVisible (*rewindButton);
 
     styleLabel (timeLabel, 15.0f, ui::text);
-    timeLabel.setFont (ui::mono (14.5f));
+    timeLabel.setFont (ui::mono (17.0f));
     timeLabel.setText ("0:00 / 0:00", juce::dontSendNotification);
     addAndMakeVisible (timeLabel);
 
@@ -1019,12 +1204,38 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
 
     recordingsButton.setButtonText (K ("지난 녹음"));
     styleButton (recordingsButton, K ("녹음한 연주를 다시 열어 볼륨과 타이밍을 다듬거나, 녹음 폴더를 엽니다."));
-    recordingsButton.onClick = [this] { showRecordingsMenu(); };
+    recordingsButton.onClick = [this] { toggleTakes(); };
+
+    takesPanel = std::make_unique<TakesPanel>();
+    takesPanel->onEdit = [this] (const juce::File& folder) { openTakeEditor (folder); };
+    takesPanel->onPlay = [] (const juce::File& folder)
+    {
+        if (const auto mix = dataChild (folder, "믹스.wav", "mix.wav"); mix.existsAsFile())
+            mix.startAsProcess();
+    };
+    takesPanel->onBrowse = [this] { browseForTake(); };
+    takesPanel->onOpenFolder = [this]
+    {
+        recordFolder.createDirectory();
+        recordFolder.startAsProcess();
+    };
+    takesPanel->onChangeFolder = [this] { chooseRecordFolder(); };
+    takesPanel->onRename = [this] (const juce::File& folder) { renameTake (folder); };
+    takesPanel->onDelete = [this] (const juce::File& folder) { deleteTake (folder); };
+    takesScroller.setViewedComponent (takesPanel.get(), false);
+    takesScroller.setScrollBarsShown (true, false);
+    takesScroller.setScrollBarThickness (8);
+    takesScroller.setWantsKeyboardFocus (false);
+    addChildComponent (takesScroller);
     addAndMakeVisible (recordingsButton);
 
     recordButton = std::make_unique<IconButton>();
     recordButton->setContent (IconButton::Icon::record, K ("녹음"));
-    recordButton->setTooltip (K ("지금 들리는 소리를 녹음합니다. 곡이 있으면 재생도 함께 시작하고, 끝나면 다듬기 창이 열립니다."));
+    recordButton->setTooltip (K ("지금 들리는 소리를 녹음합니다. 곡이 있으면 재생도 함께 시작하고, 끝나면 아래에 '다듬기'가 나타납니다. (R)"));
+    recordButton->setKeyHint ("R");
+    playButton->setKeyHint ("Space");
+    rewindButton->setContent (IconButton::Icon::rewind, {});
+    rewindButton->setKeyHint (juce::String::fromUTF8 ("\xe2\x8c\xab"));   // ⌫
     recordButton->onClick = [this] { toggleRecording(); };
     addAndMakeVisible (*recordButton);
 
@@ -1033,10 +1244,8 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     {
         button.setButtonText (K (text));
         button.setClickingTogglesState (true);
-        button.setColour (juce::TextButton::buttonOnColourId, ui::accent);
-        button.setColour (juce::TextButton::textColourOnId, ui::onAccent);
         styleButton (button, K (tooltip));
-        addAndMakeVisible (button);
+        body.addAndMakeVisible (button);
     };
 
     setupToggle (metronomeButton, "메트로놈",
@@ -1059,9 +1268,20 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     metronomeVolume.setValue (juce::jlimit (0.0, maxVolume, settings.getDoubleValue ("metronomeVolume", 70.0)), juce::dontSendNotification);
     engine.metronomeVolume = (float) (metronomeVolume.getValue() / 100.0);
     metronomeVolume.onValueChange = [this] { engine.metronomeVolume = (float) (metronomeVolume.getValue() / 100.0); };
-    addAndMakeVisible (metronomeVolume);
+    metronomeVolume.setScrollWheelEnabled (false);   // 화면을 휠로 넘길 때 값이 바뀌지 않게
+    body.addAndMakeVisible (metronomeVolume);
 
     engine.metronomeUniform = settings.getBoolValue ("metronomeUniform", false);
+
+    // 하는 일에 따른 모양: 켜고 끄는 연습 도구와 패드 소리 확인은 알약, 가끔 쓰는 설정은 테두리 없이
+    for (auto* button : { &metronomeButton, &songDrumsButton, &kickButton, &snareButton, &hatButton })
+        ui::setButtonKind (*button, ui::ButtonKind::pill);
+
+    for (auto* button : { &setupButton, &languageButton, &toastCloseButton })
+        ui::setButtonKind (*button, ui::ButtonKind::ghost);
+
+    ui::setButtonKind (toastPlayButton, ui::ButtonKind::pill);
+    ui::setButtonIcon (toastPlayButton, "play");
 
     // 버튼 아이콘(assets/icons의 Lucide): 글자 왼쪽에 작게 단다
     ui::setButtonIcon (openSongButton, "folder-open");
@@ -1071,7 +1291,8 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     ui::setButtonIcon (songDrumsButton, "drum");
     ui::setButtonIcon (editorButton, "sliders-horizontal");
     ui::setButtonIcon (padButton, "layout-grid");
-    ui::setButtonIcon (settingsButton, "settings");
+    ui::setButtonIcon (settingsButton, "volume-2");
+    ui::setButtonIcon (setupButton, "settings");
     ui::setButtonIcon (languageButton, "languages");
     ui::setButtonIcon (monitorButton, "activity");
 
@@ -1079,7 +1300,7 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     {
         styleLabel (*label, 13.5f, ui::textDim);
         label->setInterceptsMouseClicks (true, false);   // 자세한 오류를 말풍선으로
-        addAndMakeVisible (*label);
+        body.addAndMakeVisible (*label);
     }
 
     metronomeStatus.addMouseListener (this, false);
@@ -1098,8 +1319,8 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
 
     for (auto* row : { drumRow.get(), songRow.get(), masterRow.get() })
     {
-        row->onLayoutChanged = [this] { setSize (windowWidth, getIdealHeight()); resized(); };
-        addAndMakeVisible (*row);
+        row->onLayoutChanged = [this] { layoutChanged(); };
+        body.addAndMakeVisible (*row);
     }
 
     drumRow->setToneOpen (settings.getBoolValue ("drumToneOpen", false));
@@ -1117,7 +1338,12 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
 
     setDrumStatus ({}, false);
     updateEnabledStates();
-    setSize (windowWidth, getIdealHeight());
+    setupShownReady = settings.getBoolValue ("setupWasReady", false);   // 지난번에 준비가 끝났으면 접은 채로 시작
+    setupButton.setButtonText (isSetupOpen() ? K ("설정 접기") : K ("설정"));
+    userHeight = settings.getIntValue ("windowHeight", 0);
+    autoHeight = juce::jmin (getIdealHeight(), userHeight > 0 ? userHeight : getFitHeight());
+    baseHeight = autoHeight;
+    setSize (windowWidth, autoHeight);
 
     slowRefresh();
     refreshBufferControls (true);
@@ -1213,6 +1439,8 @@ void MainComponent::saveSession()
     settings.setValue ("metronomeUniform", engine.metronomeUniform.load());
     settings.setValue ("songDrumsOff", songDrumsButton.getToggleState());
     settings.setValue ("countIn", engine.countInEnabled.load());
+    settings.setValue ("setupWasReady", setupShownReady);
+    settings.setValue ("windowHeight", userHeight);
 }
 
 void MainComponent::saveAllNow()
@@ -1231,8 +1459,7 @@ void MainComponent::setToneOpen (bool drumOpen, bool songOpen)
 {
     drumRow->setToneOpen (drumOpen);
     songRow->setToneOpen (songOpen);
-    setSize (windowWidth, getIdealHeight());
-    resized();
+    layoutChanged();
 }
 
 void MainComponent::setRecordFolder (const juce::File& folder)
@@ -1249,15 +1476,119 @@ void MainComponent::startRecordingForTest()
 void MainComponent::stopRecordingForTest()
 {
     if (engine.isRecording())
+    {
         finishRecording();
+
+        if (const auto take = engine.getLastTakeFolder(); take.isDirectory())
+            openTakeEditor (take);
+    }
+}
+
+int MainComponent::getBodyHeight() const
+{
+    return (isSetupOpen() ? setupHeight : 0) + songHeight
+         + sectionTop + titleHeight + 6
+         + drumRow->getIdealHeight() + songRow->getIdealHeight() + masterRow->getIdealHeight()
+         + 12;
 }
 
 int MainComponent::getIdealHeight() const
 {
-    return section1Height + section2Height + section3Height
-         + sectionTop + titleHeight + 6
-         + drumRow->getIdealHeight() + songRow->getIdealHeight() + masterRow->getIdealHeight()
-         + 14;
+    return barHeight + getBodyHeight() + (toastTake != juce::File() ? toastHeight : 0) + transportHeight
+         + (takesOpen ? takesPanel->getIdealHeight() : 0);
+}
+
+int MainComponent::getFitHeight() const
+{
+    const auto& displays = juce::Desktop::getInstance().getDisplays();
+    const auto* display = displays.getDisplayForRect (getScreenBounds());
+
+    if (display == nullptr)
+        display = displays.getPrimaryDisplay();
+
+    return display != nullptr ? juce::jmax (480, display->userArea.getHeight() - 44) : 900;   // 제목 표시줄 몫을 뺀다
+}
+
+bool MainComponent::setupReadyNow() const
+{
+    return ! midiNames.isEmpty() && deviceOpen && engine.getPlugin() != nullptr;
+}
+
+bool MainComponent::isSetupOpen() const
+{
+    return setupChoice.value_or (! setupShownReady);
+}
+
+void MainComponent::updateSetupState()
+{
+    if (loadingPlugin)
+        return;
+
+    const bool ready = setupReadyNow();
+
+    if (ready == setupShownReady)
+    {
+        setupChangeSeconds = 0;
+        return;
+    }
+
+    if (++setupChangeSeconds < 2)   // USB가 잠깐 끊기는 것 등에 화면이 흔들리지 않게
+        return;
+
+    setupChangeSeconds = 0;
+    setupShownReady = ready;
+    setupChoice.reset();
+    layoutChanged();
+}
+
+void MainComponent::layoutChanged()
+{
+    setupButton.setButtonText (isSetupOpen() ? K ("설정 접기") : K ("설정"));
+
+    const int idealBase = barHeight + getBodyHeight() + (toastTake != juce::File() ? toastHeight : 0) + transportHeight;
+    baseHeight = juce::jmin (idealBase, userHeight > 0 ? userHeight : getFitHeight());
+    takesShown = 0;
+
+    if (takesOpen)
+    {
+        // 재생 줄 아래, 화면 끝까지 남은 만큼만 쓴다(넘치는 목록은 그 안에서 스크롤)
+        const int want = takesPanel->getIdealHeight();
+        int below = want;
+
+        if (isShowing())
+            if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getScreenBounds()))
+                below = display->userArea.getBottom() - (getScreenY() + baseHeight) - 8;
+
+        takesShown = juce::jlimit (juce::jmin (want, 140), want, below);
+    }
+
+    autoHeight = baseHeight + takesShown;
+    setSize (windowWidth, autoHeight);
+    resized();
+    repaint();
+
+    // 창이 길어져 화면 아래로 넘치면 위로 올린다
+    if (auto* window = getTopLevelComponent(); window != this && window->isOnDesktop())
+        if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (window->getBounds()))
+            if (window->getBottom() > display->userArea.getBottom())
+                window->setTopLeftPosition (window->getX(), juce::jmax (display->userArea.getY() + 32,
+                                                                        display->userArea.getBottom() - window->getHeight()));
+}
+
+void MainComponent::showRecordedToast (const juce::File& take, double seconds)
+{
+    toastTake = take;
+    toastText = K ("녹음 저장됨 · ") + take.getFileName() + " (" + clockText (seconds) + ")";
+    layoutChanged();
+}
+
+void MainComponent::hideToast()
+{
+    if (toastTake == juce::File())
+        return;
+
+    toastTake = juce::File();
+    layoutChanged();
 }
 
 void MainComponent::updateEnabledStates()
@@ -1277,40 +1608,35 @@ void MainComponent::updateEnabledStates()
 }
 
 //==============================================================================
+namespace
+{
+// 번호는 작은 모노 숫자, 제목은 자간을 넓힌 작은 글자. 끝낸 단계는 주황으로 표시한다.
+void drawSectionTitle (juce::Graphics& g, int top, int number, const char* title, bool done)
+{
+    g.setColour (done ? ui::accent : ui::textDim);
+    g.setFont (ui::mono (12.5f, true));
+    g.drawText ("0" + juce::String (number), sidePad, top + sectionTop, 30, titleHeight, juce::Justification::centredLeft);
+
+    g.setColour (done ? ui::text : ui::textDim);
+    g.setFont (ui::font (13.5f, true).withExtraKerningFactor (0.09f));
+    g.drawText (K (title), contentLeft, top + sectionTop, 200, titleHeight, juce::Justification::centredLeft);
+}
+} // namespace
+
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (ui::bg);
 
     const bool drumConnected = ! midiNames.isEmpty();
-    const bool done[] = { drumConnected && deviceOpen, engine.getPlugin() != nullptr, engine.hasSong(), false };
-    const char* const titles[] = { "드럼 연결", "드럼 소리", "원곡", "볼륨 맞추기" };
 
-    for (int i = 0; i < 4; ++i)
+    // 위 상태 줄: 불빛 · 드럼 · 플러그인 · 지연
     {
-        const auto area = sections[i];
+        g.setColour (ui::inset);
+        g.fillRect (barArea);
+        g.setColour (ui::line);
+        g.fillRect (0, barArea.getBottom() - 1, getWidth(), 1);
 
-        if (i > 0)
-        {
-            g.setColour (ui::line);
-            g.fillRect (0, area.getY(), getWidth(), 1);
-        }
-
-        // 번호는 작은 모노 숫자, 제목은 자간을 넓힌 작은 글자. 끝낸 단계는 주황으로 표시한다.
-        const juce::Rectangle<int> badge (sidePad, area.getY() + sectionTop, 30, titleHeight);
-
-        g.setColour (done[i] ? ui::accent : ui::textDim);
-        g.setFont (ui::mono (12.5f, true));
-        g.drawText ("0" + juce::String (i + 1), badge, juce::Justification::centredLeft);
-
-        g.setColour (done[i] ? ui::text : ui::textDim);
-        g.setFont (ui::font (13.5f, true).withExtraKerningFactor (0.09f));
-        g.drawText (K (titles[i]), contentLeft, area.getY() + sectionTop, 300, titleHeight, juce::Justification::centredLeft);
-    }
-
-    // ① 드럼 연결: 불빛 + 상태 문장
-    {
-        const float cy = (float) midiRow.getCentreY();
-        const juce::Rectangle<float> led ((float) midiRow.getX(), cy - 5.0f, 10.0f, 10.0f);
+        const auto led = barLedArea.toFloat().reduced (1.0f);
 
         if (drumConnected)
         {
@@ -1329,6 +1655,100 @@ void MainComponent::paint (juce::Graphics& g)
             g.drawEllipse (led.reduced (0.75f), 1.5f);
         }
 
+        const auto primary = drumConnected ? (connectedModule.isKnown() ? connectedModule.displayName() : midiNames[0])
+                                           : K ("드럼을 연결해 주세요");
+        juce::String secondary;
+
+        if (engine.getPlugin() != nullptr && isSetupOpen())
+            secondary << juce::String::fromUTF8 ("· ") << engine.getPluginName();
+
+        if (! deviceOpen)
+            secondary << juce::String::fromUTF8 (" · ") << K ("소리 장치를 골라 주세요");
+        else if (latencyMs >= 0.0f)
+            secondary << juce::String::fromUTF8 (" · ") << juce::String (latencyMs, 1) << "ms";
+
+        const auto font = ui::font (15.5f, true);
+        int x = barLedArea.getRight() + 10;
+        g.setFont (font);
+        g.setColour (ui::text);
+        g.drawText (primary, x, 0, juce::jmax (0, barTextRight - x), barHeight, juce::Justification::centredLeft);
+        x += juce::GlyphArrangement::getStringWidthInt (font, primary) + 10;
+        g.setFont (ui::font (14.0f));
+        g.setColour (deviceOpen ? ui::textDim : ui::red);
+        g.drawText (secondary.trimStart(), x, 0, juce::jmax (0, barTextRight - x), barHeight, juce::Justification::centredLeft);
+
+        if (! isSetupOpen())
+        {
+            g.setColour (ui::textDim);
+            g.drawText (K ("소리 확인"), testLabelArea, juce::Justification::centredRight);
+        }
+    }
+
+    // 녹음 직후 알림
+    if (toastTake != juce::File())
+    {
+        g.setColour (ui::control);
+        g.fillRoundedRectangle (toastArea.toFloat(), 6.0f);
+        g.setColour (ui::accentLine);
+        g.drawRoundedRectangle (toastArea.toFloat().reduced (0.5f), 6.0f, 1.0f);
+        g.setColour (ui::red);
+        g.fillEllipse ((float) toastArea.getX() + 14.0f, (float) toastArea.getCentreY() - 5.0f, 10.0f, 10.0f);
+        g.setColour (ui::text);
+        g.setFont (ui::font (14.5f));
+        g.drawText (toastText, toastArea.getX() + 34, toastArea.getY(), toastEditButton.getX() - toastArea.getX() - 44,
+                    toastArea.getHeight(), juce::Justification::centredLeft);
+    }
+
+    // 맨 아래 트랜스포트
+    g.setColour (ui::inset);
+    g.fillRect (transportArea);
+    g.setColour (ui::line);
+    g.fillRect (0, transportArea.getY(), getWidth(), 1);
+}
+
+void MainComponent::paintBody (juce::Graphics& g)
+{
+    drawSectionTitle (g, songArea.getY(), 2, "원곡", engine.hasSong());
+
+    g.setColour (ui::line);
+    g.fillRect (0, volumeArea.getY(), getWidth(), 1);
+    drawSectionTitle (g, volumeArea.getY(), 3, "볼륨 맞추기", false);
+}
+
+void MainComponent::paintSetup (juce::Graphics& g)
+{
+    const bool drumConnected = ! midiNames.isEmpty();
+    g.setColour (ui::line);
+    g.fillRect (0, setupPanel.getHeight() - 1, getWidth(), 1);
+    drawSectionTitle (g, 0, 1, "준비", setupReadyNow());
+
+    // 다음에 할 일: 그 단추 둘레를 주황으로
+    juce::Component* next = nullptr;
+
+    if (! deviceOpen)
+        next = &settingsButton;
+    else if (engine.getPlugin() == nullptr && ! loadingPlugin)
+        next = &pluginBox;
+
+    if (next != nullptr)
+    {
+        const auto ring = next->getBounds().toFloat().expanded (3.0f);
+        g.setColour (ui::accent.withAlpha (0.22f));
+        g.drawRoundedRectangle (ring, 7.0f, 3.0f);
+        g.setColour (ui::accent);
+        g.drawRoundedRectangle (ring.reduced (1.5f), 6.0f, 1.0f);
+    }
+
+    const auto rowLabel = [&] (const juce::Rectangle<int>& row, const char* text)
+    {
+        g.setFont (ui::font (14.0f));
+        g.setColour (ui::textDim);
+        g.drawText (K (text), row.getX() + 20, row.getY(), labelColumn, row.getHeight(), juce::Justification::centredLeft);
+    };
+
+    // 드럼 연결
+    {
+        rowLabel (midiRow, "드럼 연결");
         juce::String primary, secondary;
 
         if (drumConnected)
@@ -1348,7 +1768,7 @@ void MainComponent::paint (juce::Graphics& g)
             }
 
             primary << K (" 연결됨");
-            secondary = moduleAdvice.isNotEmpty() ? moduleAdvice : K ("패드를 치면 왼쪽 불이 깜빡입니다");
+            secondary = moduleAdvice.isNotEmpty() ? moduleAdvice : K ("패드를 치면 위의 불이 깜빡입니다");
         }
         else
         {
@@ -1357,7 +1777,7 @@ void MainComponent::paint (juce::Graphics& g)
         }
 
         const auto font = ui::font (15.5f);
-        int x = midiRow.getX() + 20;
+        int x = midiRow.getX() + 20 + labelColumn;
         g.setFont (font);
         g.setColour (ui::text);
         g.drawText (primary, x, midiRow.getY(), midiRow.getRight() - x, midiRow.getHeight(), juce::Justification::centredLeft);
@@ -1368,28 +1788,19 @@ void MainComponent::paint (juce::Graphics& g)
         g.drawText (secondary, x, midiRow.getY(), juce::jmax (0, midiRow.getRight() - x), midiRow.getHeight(), juce::Justification::centredLeft);
     }
 
-    // ① 소리 나오는 곳
+    // 소리 나오는 곳
     {
-        const int labelX = deviceRow.getX() + 20;
-        const int x = labelX + labelColumn;
-
-        g.setFont (ui::font (14.0f));
-        g.setColour (ui::textDim);
-        g.drawText (K ("소리 나오는 곳"), labelX, deviceRow.getY(), labelColumn, deviceRow.getHeight(), juce::Justification::centredLeft);
-
+        rowLabel (deviceRow, "소리 나오는 곳");
+        const int x = deviceRow.getX() + 20 + labelColumn;
         g.setFont (ui::font (15.5f));
         g.setColour (deviceOpen ? ui::text : ui::red);
         g.drawText (deviceOpen ? deviceName : K ("소리 장치를 열지 못했습니다. 오른쪽 버튼으로 장치를 골라 주세요."),
                     x, deviceRow.getY(), deviceRow.getRight() - x, deviceRow.getHeight(), juce::Justification::centredLeft);
     }
 
-    // ① 지연: 이름 · (값은 라벨) · 버퍼 · 안내
+    // 지연: 이름 · (값은 라벨) · 버퍼 · 안내
     {
-        const int labelX = latencyRow.getX() + 20;
-
-        g.setFont (ui::font (14.0f));
-        g.setColour (ui::textDim);
-        g.drawText (K ("지연"), labelX, latencyRow.getY(), labelColumn, latencyRow.getHeight(), juce::Justification::centredLeft);
+        rowLabel (latencyRow, "지연");
 
         if (! bufferTextArea.isEmpty())
         {
@@ -1415,33 +1826,101 @@ void MainComponent::paint (juce::Graphics& g)
                           juce::Justification::centredLeft, 1, 0.85f);
     }
 
-    // ② 소리 확인
-    g.setFont (ui::font (14.0f));
-    g.setColour (ui::textDim);
-    g.drawText (K ("소리 확인"), testLabelArea, juce::Justification::centredRight);
+    rowLabel (pluginRow, "드럼 VST");
+    rowLabel (testRow, "소리 확인");
 }
 
 void MainComponent::resized()
 {
     const int right = getWidth() - sidePad;
     const int contentWidth = right - contentLeft;
+    const bool open = isSetupOpen();
     int y = 0;
 
-    // ① 드럼 연결
-    sections[0] = { 0, y, getWidth(), section1Height };
+    if (getHeight() != autoHeight && isShowing())   // 사용자가 창 높이를 직접 바꿨다
     {
-        languageButton.setBounds (right - 112, y + sectionTop - 2, 112, 26);
+        if (takesOpen)
+        {
+            takesShown = juce::jmax (0, getHeight() - baseHeight);   // 목록을 펼쳤으면 목록 높이를 바꾼 것으로 본다
+        }
+        else
+        {
+            const int idealBase = barHeight + getBodyHeight() + (toastTake != juce::File() ? toastHeight : 0) + transportHeight;
+            userHeight = getHeight() >= idealBase ? 0 : getHeight();
+            baseHeight = getHeight();
+        }
 
-        int cy = y + sectionTop + titleHeight + 6;
-        midiRow = { contentLeft, cy, contentWidth, 26 };
-        monitorButton.setBounds (midiRow.removeFromRight (96));
+        autoHeight = getHeight();
+    }
+
+    if (! takesOpen)
+        baseHeight = getHeight();
+
+    // 단추 너비는 글자 길이에 맞춘다(영어 화면에서 잘리지 않게). minimum은 한국어 화면의 보통 너비
+    const auto fit = [] (const juce::TextButton& button, int minimum)
+    {
+        const int icon = button.getProperties().contains ("icon") ? 22 : 0;
+        return juce::jmax (minimum, juce::GlyphArrangement::getStringWidthInt (ui::font (14.5f), button.getButtonText()) + icon + 28);
+    };
+
+    // 위 상태 줄
+    barArea = { 0, 0, getWidth(), barHeight };
+    barLedArea = { sidePad, barHeight / 2 - 6, 12, 12 };
+    setupButton.setBounds (right - fit (setupButton, 108), 11, fit (setupButton, 108), 30);
+    languageButton.setVisible (open);
+    languageButton.setBounds (setupButton.getX() - 8 - fit (languageButton, 96), 11, fit (languageButton, 96), 30);
+
+    // 소리 확인·드럼 VST·드럼 킷: 접었을 때는 위 줄, 펼쳤을 때는 준비 패널 안(연습 중에도 VST·킷을 바로 바꾸게)
+    editorButton.setButtonText (open ? K ("드럼 킷 고르기") : K ("드럼 킷"));
+
+    for (auto* item : std::initializer_list<juce::Component*> { &kickButton, &snareButton, &hatButton, &editorButton, &pluginBox })
+    {
+        auto* parent = open ? static_cast<juce::Component*> (&setupPanel) : static_cast<juce::Component*> (this);
+
+        if (item->getParentComponent() != parent)
+            parent->addAndMakeVisible (item);
+    }
+
+    if (! open)
+    {
+        int x = setupButton.getX() - 12;
+        hatButton.setBounds (x - 68, 11, 68, 30);
+        x -= 74;
+        snareButton.setBounds (x - 68, 11, 68, 30);
+        x -= 74;
+        kickButton.setBounds (x - 48, 11, 48, 30);
+        x -= 54;
+        testLabelArea = {};   // 접었을 때는 '소리 확인' 글자 없이(무엇인지는 말풍선이 알려 준다)
+
+        const int kitWidth = fit (editorButton, 96);
+        editorButton.setBounds (x - 4 - kitWidth, 11, kitWidth, 30);
+        pluginBox.setBounds (editorButton.getX() - 8 - 190, 11, 190, 30);
+    }
+
+    barTextRight = open ? languageButton.getX() - 12 : pluginBox.getX() - 10;
+
+    // 가운데 스크롤 영역(아래 알림·재생 줄을 뺀 나머지). 아래 좌표는 body 기준
+    const bool toast = toastTake != juce::File();
+    scroller.setBounds (0, barHeight, getWidth(),
+                        juce::jmax (0, baseHeight - barHeight - transportHeight - (toast ? toastHeight : 0)));
+    body.setSize (getWidth(), getBodyHeight());
+    y = 0;
+
+    // ① 준비
+    setupPanel.setVisible (open);
+
+    if (open)
+    {
+        setupPanel.setBounds (0, y, getWidth(), setupHeight);
+
+        int cy = sectionTop + titleHeight + 6;
+        midiRow = { contentLeft, cy, contentWidth, 28 };
+        monitorButton.setBounds (midiRow.removeFromRight (fit (monitorButton, 96)));
         midiRow.removeFromRight (8);
-        padButton.setBounds (midiRow.removeFromRight (110));
-        midiRow.removeFromRight (8);
-        cy += 26 + 4;
+        cy += 28 + 4;
 
         juce::Rectangle<int> row (contentLeft, cy, contentWidth, 32);
-        settingsButton.setBounds (row.removeFromRight (132));
+        settingsButton.setBounds (row.removeFromRight (fit (settingsButton, 140)));
         deviceRow = row.withTrimmedRight (12);
         cy += 32 + 4;
 
@@ -1463,80 +1942,57 @@ void MainComponent::resized()
             driverButton.setBounds (x, cy + 1, 104, 30);
             fastButton.setBounds (driverButton.getRight() + 8, cy + 1, 92, 30);
         }
-    }
-    y += section1Height;
 
-    // ② 드럼 소리
-    sections[1] = { 0, y, getWidth(), section2Height };
+        cy += 32 + 6;
+        const int px = contentLeft + 20 + labelColumn;
+        pluginRow = { contentLeft, cy, contentWidth, 34 };
+        const int editorWidth = fit (editorButton, 132), padWidth = fit (padButton, 118);
+        pluginBox.setBounds (px, cy, juce::jmin (290, right - px - editorWidth - padWidth - 16), 34);
+        editorButton.setBounds (pluginBox.getRight() + 8, cy, editorWidth, 34);
+        padButton.setBounds (editorButton.getRight() + 8, cy, padWidth, 34);
+        cy += 34 + 4;
+
+        drumStatus.setBounds (px, cy, right - px, 18);
+        cy += 18 + 6;
+
+        testRow = { contentLeft, cy, contentWidth, 30 };
+        kickButton.setBounds (px, cy, 60, 30);
+        snareButton.setBounds (px + 66, cy, 74, 30);
+        hatButton.setBounds (px + 146, cy, 74, 30);
+
+        y += setupHeight;
+        setupPanel.repaint();
+    }
+
+    // ② 원곡과 연습 도구
+    songArea = { 0, y, getWidth(), songHeight };
     {
-        int cy = y + sectionTop + titleHeight + 8;
-        juce::Rectangle<int> row (contentLeft, cy, contentWidth, 36);
+        int cy = y + sectionTop;
+        const int pastWidth = fit (pastSongsButton, 108), openWidth = fit (openSongButton, 104);
+        pastSongsButton.setBounds (right - pastWidth, cy - 2, pastWidth, 28);
+        openSongButton.setBounds (pastSongsButton.getX() - 8 - openWidth, cy - 2, openWidth, 28);
+        const int nameX = contentLeft + 66;
+        songName.setBounds (nameX, cy, openSongButton.getX() - 12 - nameX, titleHeight);
+        cy += 28 + 8;
 
-        hatButton.setBounds (row.removeFromRight (74));
-        row.removeFromRight (6);
-        snareButton.setBounds (row.removeFromRight (74));
-        row.removeFromRight (6);
-        kickButton.setBounds (row.removeFromRight (60));
-        row.removeFromRight (10);
-        testLabelArea = row.removeFromRight (70);
+        waveform->setBounds (contentLeft, cy, contentWidth, 92);
+        cy += 92 + 10;
 
-        pluginBox.setBounds (row.removeFromLeft (300));
-        row.removeFromLeft (8);
-        editorButton.setBounds (row.removeFromLeft (132));
+        juce::Rectangle<int> tools (contentLeft, cy, contentWidth, 34);
+        metronomeButton.setBounds (tools.removeFromLeft (fit (metronomeButton, 112)));
+        tools.removeFromLeft (10);
+        metronomeVolume.setBounds (tools.removeFromLeft (96));
+        tools.removeFromLeft (10);
 
-        cy += 36 + 4;
-        drumStatus.setBounds (contentLeft, cy, contentWidth, 18);
+        songDrumsStatus.setBounds (tools.removeFromRight (150));
+        tools.removeFromRight (10);
+        songDrumsButton.setBounds (tools.removeFromRight (fit (songDrumsButton, 136)));
+        tools.removeFromRight (10);
+        metronomeStatus.setBounds (tools);   // 빠르기·클릭 시점까지 보이도록 남는 자리를 다 쓴다
     }
-    y += section2Height;
+    y += songHeight;
 
-    // ③ 원곡
-    sections[2] = { 0, y, getWidth(), section3Height };
-    {
-        int cy = y + sectionTop + titleHeight + 8;
-        juce::Rectangle<int> fileRow (contentLeft, cy, contentWidth, 34);
-        openSongButton.setBounds (fileRow.removeFromLeft (104));
-        fileRow.removeFromLeft (8);
-        pastSongsButton.setBounds (fileRow.removeFromLeft (96));
-        fileRow.removeFromLeft (12);
-        songName.setBounds (fileRow);
-        cy += 34 + 8;
-
-        waveform->setBounds (contentLeft, cy, contentWidth, 64);
-        cy += 64 + 8;
-
-        {
-            juce::Rectangle<int> tools (contentLeft, cy, contentWidth, 34);
-            metronomeButton.setBounds (tools.removeFromLeft (112));
-            tools.removeFromLeft (10);
-            metronomeVolume.setBounds (tools.removeFromLeft (96));
-            tools.removeFromLeft (10);
-
-            songDrumsStatus.setBounds (tools.removeFromRight (180));
-            tools.removeFromRight (10);
-            songDrumsButton.setBounds (tools.removeFromRight (136));
-            tools.removeFromRight (10);
-            metronomeStatus.setBounds (tools);   // 빠르기·클릭 시점까지 보이도록 남는 자리를 다 쓴다
-        }
-
-        cy += 34 + 8;
-
-        juce::Rectangle<int> row (contentLeft, cy, contentWidth, 38);
-        playButton->setBounds (row.removeFromLeft (112));
-        row.removeFromLeft (8);
-        rewindButton->setBounds (row.removeFromLeft (112));
-        row.removeFromLeft (14);
-        timeLabel.setBounds (row.removeFromLeft (110));
-
-        recordButton->setBounds (row.removeFromRight (150));
-        row.removeFromRight (8);
-        recordingsButton.setBounds (row.removeFromRight (96));
-        row.removeFromRight (12);
-        songStatus.setBounds (row);
-    }
-    y += section3Height;
-
-    // ④ 볼륨 맞추기
-    sections[3] = { 0, y, getWidth(), getHeight() - y };
+    // ③ 볼륨 맞추기
     {
         int cy = y + sectionTop + titleHeight + 6;
 
@@ -1545,7 +2001,54 @@ void MainComponent::resized()
             row->setBounds (contentLeft, cy, contentWidth, row->getIdealHeight());
             cy += row->getIdealHeight();
         }
+
+        volumeArea = { 0, y, getWidth(), cy + 12 - y };
+        y = cy + 12;
     }
+
+    recordingsButton.setToggleState (takesOpen, juce::dontSendNotification);
+    body.repaint();
+
+    // 녹음 직후 알림(스크롤 영역 아래에 늘 보인다)
+    for (auto* button : { &toastEditButton, &toastPlayButton, &toastCloseButton })
+        button->setVisible (toast);
+
+    if (toast)
+    {
+        toastArea = { sidePad, scroller.getBottom() + 4, getWidth() - 2 * sidePad, toastHeight - 12 };
+        const int cy = toastArea.getCentreY() - 15;
+        toastCloseButton.setBounds (toastArea.getRight() - 40, cy, 30, 30);
+        toastPlayButton.setBounds (toastCloseButton.getX() - 98, cy, 90, 30);
+        toastEditButton.setBounds (toastPlayButton.getX() - 92, cy, 86, 30);
+    }
+
+    // 맨 아래 트랜스포트
+    transportArea = { 0, baseHeight - transportHeight, getWidth(), transportHeight };
+    {
+        juce::Rectangle<int> row (sidePad, transportArea.getY() + 14, getWidth() - 2 * sidePad, 48);
+        rewindButton->setBounds (row.removeFromLeft (56));
+        row.removeFromLeft (8);
+        playButton->setBounds (row.removeFromLeft (164));
+        row.removeFromLeft (8);
+        recordButton->setBounds (row.removeFromLeft (176));
+        row.removeFromLeft (16);
+        timeLabel.setBounds (row.removeFromLeft (140));
+        const int recordingsWidth = fit (recordingsButton, 108);
+        recordingsButton.setBounds (row.removeFromRight (recordingsWidth).withSizeKeepingCentre (recordingsWidth, 34));
+        row.removeFromRight (10);
+        songStatus.setBounds (row);
+    }
+
+    // 지난 녹음: 재생 줄 아래(재생·녹음 단추 자리는 그대로)
+    takesScroller.setVisible (takesOpen);
+
+    if (takesOpen)
+    {
+        takesScroller.setBounds (0, baseHeight, getWidth(), juce::jmax (0, getHeight() - baseHeight));
+        takesPanel->setSize (getWidth(), takesPanel->getIdealHeight());
+    }
+
+    repaint();
 }
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
@@ -1553,6 +2056,20 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::spaceKey)
     {
         togglePlay();
+        return true;
+    }
+
+    if (key == juce::KeyPress::backspaceKey)
+    {
+        if (! engine.isRecording())   // 녹음 중에 곡이 처음으로 튀면 녹음이 망가진다
+            engine.rewind();
+
+        return true;
+    }
+
+    if (key.isKeyCode ('R') && ! key.getModifiers().isAnyModifierKeyDown())   // 한글 입력 상태여도 R 자리
+    {
+        toggleRecording();
         return true;
     }
 
@@ -1656,7 +2173,7 @@ void MainComponent::timerCallback()
     if (lit != ledLit)
     {
         ledLit = lit;
-        repaint (midiRow.withWidth (40).expanded (8));
+        repaint (barLedArea.expanded (8));
     }
 
     if (++tick % 30 == 0)
@@ -1668,6 +2185,8 @@ void MainComponent::timerCallback()
 
 void MainComponent::slowRefresh()
 {
+    updateSetupState();
+
     engine.refreshMidiInputs();
     checkYamahaDriverSettings();
 
@@ -2969,6 +3488,7 @@ void MainComponent::toggleRecording()
 
     recordStopAt = 0;
     recordStartedPlayback = engine.hasSong();
+    hideToast();
 
     if (engine.hasSong() && ! engine.isPlaying())
         engine.play();
@@ -3003,11 +3523,25 @@ void MainComponent::finishRecording()
         return;
     }
 
-    setSongStatus (K ("녹음했습니다 (") + clockText (seconds) + ")", false, 10);
-    openTakeEditor (take);
+    setSongStatus ({}, false);
+
+    if (takesOpen)
+        refreshTakes();
+
+    showRecordedToast (take, seconds);
 }
 
-void MainComponent::showRecordingsMenu()
+void MainComponent::toggleTakes()
+{
+    takesOpen = ! takesOpen;
+
+    if (takesOpen)
+        refreshTakes();
+
+    layoutChanged();
+}
+
+void MainComponent::refreshTakes()
 {
     juce::Array<juce::File> takes;
 
@@ -3018,58 +3552,135 @@ void MainComponent::showRecordingsMenu()
         if (! info.load (folder) || info.getLengthSeconds() >= 1.0)
             takes.add (folder);
 
-        if (takes.size() >= 12)
+        if (takes.size() >= TakesPanel::maxRows)
             break;
     }
 
-    juce::PopupMenu menu;
+    takesPanel->setTakes (takes);
+}
 
-    if (takes.isEmpty())
+// 다시 만드는 중·드럼 분리 중인 녹음은 건드리지 않는다. 다듬기 창에 열려 있으면 먼저 닫는다.
+bool MainComponent::releaseTake (const juce::File& folder)
+{
+    if ((midiJobBusy && midiJobFolder == folder) || (takeSeparationBusy && takeSeparationFolder == folder))
     {
-        menu.addItem (9999, K ("아직 녹음한 연주가 없습니다"), false);
-    }
-    else
-    {
-        menu.addSectionHeader (K ("다듬을 녹음 고르기"));
-
-        for (int i = 0; i < takes.size(); ++i)
-            menu.addItem (100 + i, describeTakeFolder (takes[i]));
+        setSongStatus (K ("작업 중인 녹음은 바꿀 수 없습니다."), true, 6);
+        return false;
     }
 
-    menu.addSeparator();
-    menu.addItem (1, K ("다른 녹음 열기…"));
-    menu.addItem (2, K ("녹음 폴더 열기"));
-    menu.addItem (3, K ("저장 위치 바꾸기…"));
+    if (takeEditor != nullptr && takeEditor->getTakeFolder() == folder)
+        closeTakeEditor();
 
-    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (recordingsButton),
-                        [this, takes] (int result)
-                        {
-                            if (result >= 100 && result < 100 + takes.size())
-                            {
-                                openTakeEditor (takes[result - 100]);
-                            }
-                            else if (result == 1)
-                            {
-                                browseForTake();
-                            }
-                            else if (result == 2)
-                            {
-                                recordFolder.createDirectory();
-                                recordFolder.startAsProcess();
-                            }
-                            else if (result == 3)
-                            {
-                                chooser = std::make_unique<juce::FileChooser> (K ("녹음을 저장할 폴더 고르기"), recordFolder);
-                                chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
-                                                      [this] (const juce::FileChooser& fc)
-                                                      {
-                                                          const auto folder = fc.getResult();
+    return true;
+}
 
-                                                          if (folder.isDirectory())
-                                                              recordFolder = folder;
-                                                      });
-                            }
-                        });
+// 이름 수정: 폴더의 날짜 뒤 이름과 정보.xml의 녹음 이름을 바꾼다(원곡 이름은 그대로 둔다)
+void MainComponent::renameTake (const juce::File& folder)
+{
+    TakeInfo info;
+    const bool hasInfo = info.load (folder);
+    const auto folderName = folder.getFileName();
+    const auto prefix = folderName.upToFirstOccurrenceOf (" - ", false, false);
+    const auto current = hasInfo && info.displayName().isNotEmpty() ? info.displayName()
+                                                                    : folderName.fromFirstOccurrenceOf (" - ", false, false);
+
+    auto* window = new juce::AlertWindow (K ("녹음 이름 변경"), K ("날짜 뒤에 붙는 이름입니다."),
+                                          juce::MessageBoxIconType::NoIcon, this);
+    window->addTextEditor ("name", current);
+    window->addButton (K ("바꾸기"), 1, juce::KeyPress (juce::KeyPress::returnKey));
+    window->addButton (K ("취소"), 0, juce::KeyPress (juce::KeyPress::escapeKey));
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+    window->enterModalState (true, juce::ModalCallbackFunction::create ([safe, window, folder, prefix] (int result)
+    {
+        if (safe != nullptr && result == 1)
+            safe->applyTakeName (folder, prefix, window->getTextEditorContents ("name").trim());
+    }), true);
+}
+
+void MainComponent::applyTakeName (const juce::File& folder, const juce::String& prefix, const juce::String& name)
+{
+    if (! folder.isDirectory() || ! releaseTake (folder))
+        return;
+
+    const auto part = songPartForName (name);
+    const auto newName = part.isEmpty() ? prefix : prefix + " - " + part;
+    auto target = folder.getSiblingFile (newName);
+
+    if (target != folder && target.exists())
+        target = folder.getParentDirectory().getNonexistentChildFile (newName, {}, true);
+
+    if (target.getFileName() != folder.getFileName() && ! folder.moveFileTo (target))
+    {
+        setSongStatus (K ("이름을 바꾸지 못했습니다. 녹음 파일을 쓰는 프로그램(재생기 등)을 닫고 다시 해 보세요."), true, 10);
+        return;
+    }
+
+    TakeInfo info;
+
+    if (info.load (target))
+    {
+        info.title = name == info.songName ? juce::String() : name;
+        info.save (target);
+    }
+
+    if (toastTake == folder)
+        hideToast();
+
+    refreshTakes();
+    layoutChanged();
+}
+
+// 삭제는 휴지통으로(되살릴 수 있게). 한 번 물어본다.
+void MainComponent::deleteTake (const juce::File& folder)
+{
+    auto options = juce::MessageBoxOptions()
+                       .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                       .withAssociatedComponent (this)
+                       .withTitle (K ("녹음 삭제"))
+                       .withMessage (describeTakeFolder (folder) + K ("\n\n이 녹음을 휴지통으로 보낼까요? 휴지통에서 되살릴 수 있습니다."))
+                       .withButton (K ("휴지통으로 보내기"))
+                       .withButton (K ("취소"));
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+    juce::AlertWindow::showAsync (options, [safe, folder] (int answer)
+    {
+        if (safe == nullptr || answer != 1 || ! safe->releaseTake (folder))
+            return;
+
+        if (! folder.moveToTrash())
+        {
+            safe->setSongStatus (K ("삭제하지 못했습니다. 녹음 파일을 쓰는 프로그램(재생기 등)을 닫고 다시 해 보세요."), true, 10);
+            return;
+        }
+
+        if (safe->toastTake == folder)
+            safe->hideToast();
+
+        safe->refreshTakes();
+        safe->layoutChanged();
+    });
+}
+
+void MainComponent::chooseRecordFolder()
+{
+    chooser = std::make_unique<juce::FileChooser> (K ("녹음을 저장할 폴더 고르기"), recordFolder);
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                          [this] (const juce::FileChooser& fc)
+                          {
+                              const auto folder = fc.getResult();
+
+                              if (folder.isDirectory())
+                              {
+                                  recordFolder = folder;
+
+                                  if (takesOpen)
+                                  {
+                                      refreshTakes();
+                                      layoutChanged();
+                                  }
+                              }
+                          });
 }
 
 void MainComponent::browseForTake()

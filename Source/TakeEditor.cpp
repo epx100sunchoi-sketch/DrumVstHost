@@ -36,8 +36,8 @@ juce::String describeTake (const TakePlayer& take)
 
     parts.add (clockText (take.getLengthSeconds()));
 
-    if (info.songName.isNotEmpty())
-        parts.add (info.songName);
+    if (info.displayName().isNotEmpty())
+        parts.add (info.displayName());
 
     return parts.joinIntoString ("  ·  ");
 }
@@ -550,7 +550,8 @@ TakeEditor::TakeEditor (Engine& engineToUse, std::shared_ptr<TakePlayer> takeToU
 
     rewindButton = std::make_unique<IconButton>();
     rewindButton->setContent (IconButton::Icon::rewind, K ("처음으로"));
-    rewindButton->setTooltip (K ("남길 구간의 처음으로 돌아갑니다."));
+    rewindButton->setTooltip (K ("남길 구간의 처음으로 돌아갑니다. (Backspace)"));
+    rewindButton->setKeyHint (juce::String::fromUTF8 ("\xe2\x8c\xab"));   // ⌫
     rewindButton->onClick = [this] { take->seek (take->trimStart.load()); };
     addAndMakeVisible (*rewindButton);
 
@@ -1141,11 +1142,17 @@ void TakeEditor::exportFinal()
     const auto folder = take->getFolder();
     const bool asMp3 = formatBox.getSelectedId() != formatWav;
     const auto format = asMp3 ? TakePlayer::ExportFormat::mp3 : TakePlayer::ExportFormat::wav24;
-    // 파일 이름: "<원곡> - <테이크 폴더> 완성". 원곡 없이 녹음했으면 폴더 이름만.
+    // 파일 이름: "<원곡> - <녹음 날짜> 완성". 원곡 없이 녹음했으면 폴더 이름만.
+    // 녹음 폴더 이름 뒤에 붙은 곡 제목은 앞으로 옮겨, 두 번 적지 않는다.
     auto baseName = folder.getFileName();
 
-    if (const auto song = juce::File::createLegalFileName (take->info.songName).substring (0, 60).trim(); song.isNotEmpty())
+    if (const auto song = songPartForName (take->info.displayName()); song.isNotEmpty())
+    {
+        if (baseName.endsWith (" - " + song))
+            baseName = baseName.dropLastCharacters (song.length() + 3);
+
         baseName = song + " - " + baseName;
+    }
 
     const auto file = folder.getNonexistentChildFile (baseName + lang::pick (" 완성", " final"), asMp3 ? ".mp3" : ".wav", true);
 
@@ -1216,6 +1223,12 @@ bool TakeEditor::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress::spaceKey)
     {
         togglePlay();
+        return true;
+    }
+
+    if (key == juce::KeyPress::backspaceKey)
+    {
+        take->seek (take->trimStart.load());
         return true;
     }
 
