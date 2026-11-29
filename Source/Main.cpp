@@ -727,7 +727,7 @@ private:
 
             const auto json = report.getSiblingFile ("selftest-beats-midi.json");
             juce::String err;
-            const bool ok = beatsFromMidiFile (file, json, err);
+            const bool ok = beatsFromMidiFile (file, 0.0, json, err);
 
             BeatMap map;
             const bool loaded = ok && map.loadJson (json);
@@ -744,6 +744,53 @@ private:
                  + (loaded && (int) map.beats.size() >= 27 && (int) map.beats.size() <= 28 && downs == 4
                         && std::abs (step - 0.25) < 0.001
                         ? "  [as expected]" : "  [UNEXPECTED: want ~28 eighth-note beats, 4 downbeats, 0.25s step]"));
+
+            const auto countDownbeats = [] (const BeatMap& m)
+            {
+                int count = 0;
+
+                for (const auto d : m.downbeat)
+                    count += d;
+
+                return count;
+            };
+
+            {
+                // 곡(12초)이 MIDI(5.95초)보다 길면 마지막 7/8·150BPM으로 곡 끝까지 이어야 한다
+                BeatMap longer;
+                const bool extended = beatsFromMidiFile (file, 12.0, json, err) && longer.loadJson (json);
+                const double last = longer.beats.empty() ? 0.0 : longer.beats.back();
+
+                log ("midi beats to song end: " + juce::String (extended ? "ok" : "FAILED " + err)
+                     + ", beats " + juce::String ((int) longer.beats.size()) + " downbeats " + juce::String (countDownbeats (longer))
+                     + " last " + juce::String (last, 3) + " s"
+                     + (extended && (int) longer.beats.size() == 58 && countDownbeats (longer) == 9 && std::abs (last - 11.75) < 0.001
+                            ? "  [as expected]" : "  [UNEXPECTED: want 58 beats, 9 downbeats, last 11.75s]"));
+            }
+
+            {
+                // 음표 없이 템포·박자표만 든 MIDI도 곡 길이(8초)만큼 박자를 만들어야 한다
+                juce::MidiFile tempoOnly;
+                juce::MidiMessageSequence conductor;
+                conductor.addEvent (juce::MidiMessage::timeSignatureMetaEvent (4, 4), 0.0);
+                conductor.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0.0);
+                tempoOnly.setTicksPerQuarterNote (960);
+                tempoOnly.addTrack (conductor);
+                file.deleteFile();
+
+                {
+                    juce::FileOutputStream out (file);
+                    tempoOnly.writeTo (out);
+                }
+
+                BeatMap only;
+                const bool made = beatsFromMidiFile (file, 8.0, json, err) && only.loadJson (json);
+
+                log ("midi beats tempo only: " + juce::String (made ? "ok" : "FAILED " + err)
+                     + ", beats " + juce::String ((int) only.beats.size()) + " downbeats " + juce::String (countDownbeats (only))
+                     + (made && (int) only.beats.size() == 16 && countDownbeats (only) == 4
+                            ? "  [as expected]" : "  [UNEXPECTED: want 16 beats, 4 downbeats]"));
+            }
 
             file.deleteFile();
             json.deleteFile();
@@ -1621,19 +1668,21 @@ private:
 
         // 클릭 빠르기(2배·절반)와 클릭 시점(+20ms): 처음부터 재생해 클릭만 받고, 원곡 시작 기준 클릭 시각과 높은 클릭 자리를 본다.
         // 원곡 박은 0.5초부터 0.5초 간격, 마디 첫 박은 0.5·2.5초(예비박 자리로는 -1.5초).
-        const auto speedScenario = [&] (const juce::String& label, double speed, float offsetMs, double first, double step, const std::vector<double>& accentTimes)
+        // exactTimes를 주면 first·step 대신 그 시각들을 기대한다(마디 길이가 고르지 않은 경우). 시각은 재생 시작 위치 기준이다.
+        const auto speedScenario = [&] (const juce::String& label, double speed, float offsetMs, double first, double step, const std::vector<double>& accentTimes,
+                                        const std::vector<double>& exactTimes = {}, double startAt = 0.0, double captureSeconds = 5.0)
         {
             engine->setBeatMap (map, speed);
             engine->metronomeOffsetMs = offsetMs;
             engine->prepareOffline (rate, 512);
             engine->song.mute = true;
             engine->metronomeVolume = 1.0f;
-            engine->setPosition (0.0);
+            engine->setPosition (startAt);
             capture (0.3, 512);
 
             engine->play();
             const int countIn = engine->getCountInSamples();
-            const auto out = capture (5.0, 512);
+            const auto out = capture (captureSeconds, 512);
             engine->pause();
             settle();
 
@@ -1641,8 +1690,17 @@ private:
             const double limit = ((double) out.size() - countIn - 2000) / rate;   // 이 시각 전의 클릭은 모두 받았어야 한다
             std::vector<double> expected;
 
-            for (double t = first; t + offsetMs * 0.001 < limit; t += step)
-                expected.push_back (t + offsetMs * 0.001);
+            if (exactTimes.empty())
+            {
+                for (double t = first; t + offsetMs * 0.001 < limit; t += step)
+                    expected.push_back (t + offsetMs * 0.001);
+            }
+            else
+            {
+                for (const double t : exactTimes)
+                    if (t + offsetMs * 0.001 < limit)
+                        expected.push_back (t + offsetMs * 0.001);
+            }
 
             float loudest = 0.0f;
             std::vector<float> peaks;
@@ -1686,6 +1744,22 @@ private:
 
         speedScenario ("speed x2", 2.0, 0.0f, -2.0, 0.25, { -1.5, 0.5, 2.5 });
         speedScenario ("speed x0.5", 0.5, 0.0f, -1.5, 1.0, { -1.5, 0.5, 2.5 });
+
+        {
+            // 홀수 박(7박 마디)에서 절반: 마디마다 첫 박부터 다시 세어 높은 클릭이 빠지지 않아야 한다. 마디 첫 박 0.5·4.0·7.5초.
+            const auto fourBeatBars = map.downbeat;
+
+            for (size_t k = 0; k < map.downbeat.size(); ++k)
+                map.downbeat[k] = (char) (k % 7 == 0 ? 1 : 0);
+
+            speedScenario ("speed x0.5, 7-beat bars", 0.5, 0.0f, 0.0, 0.0, { -1.5, 0.5, 4.0 },
+                           { -1.5, -0.5, 0.5, 1.5, 2.5, 3.5, 4.0 }, 0.0, 7.0);
+            // 4.5초에서: 예비박도 원곡에서 치는 자리(2.5·3.5·4.0초)에만, 이어서 5.0·6.0·7.0초
+            speedScenario ("speed x0.5, 7-beat bars from 4.5 s", 0.5, 0.0f, 0.0, 0.0, { -0.5 },
+                           { -2.0, -1.0, -0.5, 0.5, 1.5, 2.5 }, 4.5);
+            map.downbeat = fourBeatBars;
+        }
+
         speedScenario ("offset +20 ms", 1.0, 20.0f, -2.0, 0.5, { -1.5, 0.5, 2.5 });
         // 반 박(0.25초) 앞당기기·늦추기: 원곡 시작 근처의 박이 예비박·원곡 쪽 어디서든 빠지거나 두 번 울리지 않아야 한다.
         speedScenario ("offset -1/2 beat", 1.0, -250.0f, -2.0, 0.5, { -1.5, 0.5, 2.5 });
@@ -2569,6 +2643,10 @@ public:
         // 아래는 모양·동작 확인용 옵션이다.
         if (const auto song = argAfter (args, "--song"); song.isNotEmpty())
             window->getMain().openSong (juce::File (song));
+
+        //   --midi-beats 파일   연 곡에 MIDI 박자를 넣는다
+        if (const auto midi = argAfter (args, "--midi-beats"); midi.isNotEmpty())
+            window->getMain().openMidiBeats (juce::File (midi));
 
         if (args.contains ("--play"))
             engine->play();

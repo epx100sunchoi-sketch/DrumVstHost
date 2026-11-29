@@ -33,6 +33,7 @@ public:
     void setToneOpen (bool drumOpen, bool songOpen);
     void openPluginWindow()                      { showPluginWindow(); }
     void openSong (const juce::File& file)       { loadSong (file); }
+    void openMidiBeats (const juce::File& file)  { applyMidiBeats (file); }
     void openTakeEditor (const juce::File& takeFolder);
     TakeEditor* getTakeEditor() const noexcept   { return takeEditor; }
     bool isTakeSeparationBusy() const noexcept   { return takeSeparationBusy; }
@@ -148,6 +149,8 @@ private:
     void refreshMetronomeStatus();
     void showMetronomeMenu();
     void importMidiBeats();
+    void applyMidiBeats (const juce::File&);
+    void setMetronomeProblem (const juce::String& text, bool isError, const juce::String& details = {});
 
     // 곡마다 기억하는 클릭 빠르기(1·2·0.5)·시점(ms)을 바꾸고 바로 적용한다.
     struct MetronomeTweakValues
@@ -248,6 +251,7 @@ private:
     std::vector<std::function<void (bool, const juce::String&)>> copyWaiters;
     bool copyingOriginal = false, stemsPendingAfterRecording = false;
     int songGeneration = 0;   // 곡을 바꾸면 늘린다. 이전 곡 작업의 결과는 버린다.
+    int beatRequest = 0;      // 박자 분석을 새로 시작하거나 MIDI 박자를 넣으면 늘린다. 이전 분석 결과는 버린다.
     double beatBpm = 0.0;
     juce::String beatMethod;   // beats.json의 method ("midi"면 MIDI에서 가져온 박자)
     double clickSpeed = 1.0;   // 지금 곡의 클릭 빠르기(곡 분석 폴더의 metronome.json)

@@ -2763,19 +2763,47 @@ void MainComponent::importMidiBeats()
             return;
 
         safe->settings.setValue ("lastMidiBeatsFolder", file.getParentDirectory().getFullPathName());
-
-        juce::String error;
-
-        if (! beatsFromMidiFile (file, songcache::beats (safe->songCache), error))
-        {
-            safe->setToolStatus (safe->metronomeStatus, error, true);
-            return;
-        }
-
-        // MIDI 박자는 마디 첫 박이 정확하므로, 전에 옮겨 둔 '높은 클릭' 자리는 지운다
-        downbeatShiftFile (safe->songCache).deleteFile();
-        safe->showBeatMap();
+        safe->applyMidiBeats (file);
     });
+}
+
+// MIDI 파일의 템포맵·박자표를 지금 곡의 메트로놈 박자로 쓴다
+void MainComponent::applyMidiBeats (const juce::File& file)
+{
+    if (! engine.hasSong())
+        return;
+
+    // 먼저 임시 파일에 만든다: MIDI를 못 읽으면 지금 박자(와 돌고 있는 분석)는 그대로 둔다
+    const auto temp = songcache::beats (songCache).getSiblingFile ("beats-midi.tmp");
+    juce::String error;
+
+    if (! beatsFromMidiFile (file, engine.getLength(), temp, error))
+    {
+        setMetronomeProblem (error, true);
+        return;
+    }
+
+    // 자동 박자 찾기가 돌고 있으면 버린다(늦게 끝나 MIDI 박자를 덮지 않게)
+    ++beatRequest;
+    beatJob.reset();
+
+    if (! temp.moveFileTo (songcache::beats (songCache)))
+    {
+        setMetronomeProblem (K ("박자 파일을 쓰지 못했습니다."), true);
+        return;
+    }
+
+    // 분석을 한 번도 안 한 곡도 '지난 노래'에서 다시 열 수 있게 원본 자리를 적는다
+    if (songCache == songcache::folderFor (engine.getSongFile()))
+        songCache.getChildFile ("source.txt").replaceWithText (engine.getSongFile().getFullPathName());
+
+    // MIDI 박자는 마디 첫 박이 정확하므로, 전에 옮겨 둔 '높은 클릭' 자리는 지운다
+    downbeatShiftFile (songCache).deleteFile();
+
+    // MIDI 박자를 넣었으면 메트로놈을 쓰려는 것이므로 켠다
+    metronomeButton.setToggleState (true, juce::dontSendNotification);
+    engine.metronomeOn = true;
+    showBeatMap();
 }
 
 // '지난 노래': 박자나 드럼 분리를 해 둔 곡(곡 분석 폴더) 목록. 분석 결과를 그대로 다시 쓰므로 기다릴 필요가 없다.
@@ -3844,8 +3872,8 @@ void MainComponent::startBeatAnalysis (bool askToInstall)
 
     if (! script.existsAsFile())
     {
-        setToolStatus (metronomeStatus, K ("분석 스크립트가 없습니다"), true,
-                       K ("앱 폴더의 tools\\beats.py가 필요합니다. 내려받은 압축 파일을 다시 풀어 주세요."));
+        setMetronomeProblem (K ("분석 스크립트가 없습니다"), true,
+                             K ("앱 폴더의 tools\\beats.py가 필요합니다. 내려받은 압축 파일을 다시 풀어 주세요."));
         metronomeButton.setToggleState (false, juce::dontSendNotification);
         engine.metronomeOn = false;
         return;
@@ -3859,8 +3887,8 @@ void MainComponent::startBeatAnalysis (bool askToInstall)
         }
         else
         {
-            setToolStatus (metronomeStatus, K ("박자 찾기 도구가 없습니다"), true,
-                           K ("'메트로놈'을 누르면 박자 찾기 도구를 내려받아 설치할 수 있습니다."));
+            setMetronomeProblem (K ("박자 찾기 도구가 없습니다"), true,
+                                 K ("'메트로놈'을 누르면 박자 찾기 도구를 내려받아 설치할 수 있습니다."));
             metronomeButton.setToggleState (false, juce::dontSendNotification);
             engine.metronomeOn = false;
         }
@@ -3870,14 +3898,16 @@ void MainComponent::startBeatAnalysis (bool askToInstall)
 
     const auto python = getAnalysisPython();
 
-    setToolStatus (metronomeStatus, K ("박자 찾는 중…"), false, K ("곡마다 처음 한 번만 찾습니다."));
+    setToolStatus (metronomeStatus, K ("박자 찾는 중…"), false, K ("곡마다 처음 한 번만 찾습니다. 눌러서 MIDI 파일의 박자를 쓸 수도 있습니다."));
+    metronomeStatus.setMouseCursor (juce::MouseCursor::PointingHandCursor);
 
     const int generation = songGeneration;
+    const int request = ++beatRequest;
     juce::Component::SafePointer<MainComponent> safe (this);
 
-    ensureAnalysisCopy ([safe, generation, python, script] (bool ok, const juce::String& error)
+    ensureAnalysisCopy ([safe, generation, request, python, script] (bool ok, const juce::String& error)
     {
-        if (safe == nullptr || generation != safe->songGeneration)
+        if (safe == nullptr || generation != safe->songGeneration || request != safe->beatRequest)
             return;
 
         if (! ok)
@@ -3888,16 +3918,16 @@ void MainComponent::startBeatAnalysis (bool askToInstall)
 
         auto job = std::make_unique<ProcessJob>();
 
-        job->onProgress = [safe, generation] (float progress)
+        job->onProgress = [safe, generation, request] (float progress)
         {
-            if (safe != nullptr && generation == safe->songGeneration)
+            if (safe != nullptr && generation == safe->songGeneration && request == safe->beatRequest)
                 safe->setToolStatus (safe->metronomeStatus, K ("박자 찾는 중… ") + juce::String (juce::roundToInt (progress * 100.0f)) + "%", false,
-                                     K ("곡마다 처음 한 번만 찾습니다."));
+                                     K ("곡마다 처음 한 번만 찾습니다. 눌러서 MIDI 파일의 박자를 쓸 수도 있습니다."));
         };
 
-        job->onFinished = [safe, generation] (bool done, const juce::String& output)
+        job->onFinished = [safe, generation, request] (bool done, const juce::String& output)
         {
-            if (safe != nullptr && generation == safe->songGeneration)
+            if (safe != nullptr && generation == safe->songGeneration && request == safe->beatRequest)
                 safe->finishBeatAnalysis (done, output);
         };
 
@@ -3921,9 +3951,9 @@ void MainComponent::finishBeatAnalysis (bool ok, const juce::String& output)
     // 실패한 결과 파일이 남아 있으면 다음에 또 실패하므로 지운다.
     songcache::beats (songCache).deleteFile();
 
-    setToolStatus (metronomeStatus, explainToolError (output, "박자를 찾지 못했습니다"), true, lastLineOf (output));
     metronomeButton.setToggleState (false, juce::dontSendNotification);
     engine.metronomeOn = false;
+    setMetronomeProblem (explainToolError (output, "박자를 찾지 못했습니다"), true, lastLineOf (output));
 }
 
 bool MainComponent::showBeatMap()
@@ -3965,6 +3995,19 @@ void MainComponent::changeMetronomeTweak (std::function<void (MetronomeTweakValu
         refreshMetronomeStatus();
 }
 
+// 박자가 없거나 못 찾았을 때의 상태 글자. 눌러서 MIDI 박자를 넣을 수 있게 ▾를 붙인다.
+void MainComponent::setMetronomeProblem (const juce::String& text, bool isError, const juce::String& details)
+{
+    const bool clickable = engine.hasSong();
+    auto tooltip = details;
+
+    if (clickable && ! engine.hasBeatMap())
+        tooltip << (tooltip.isEmpty() ? "" : "\n") << K ("눌러서 MIDI 파일의 박자를 쓸 수 있습니다.");
+
+    setToolStatus (metronomeStatus, clickable ? text + K ("  ▾") : text, isError, tooltip);
+    metronomeStatus.setMouseCursor (clickable ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
+}
+
 void MainComponent::refreshMetronomeStatus()
 {
     if (beatJob != nullptr && beatJob->isRunning())
@@ -3972,8 +4015,13 @@ void MainComponent::refreshMetronomeStatus()
 
     if (! engine.hasBeatMap())
     {
-        setToolStatus (metronomeStatus, {}, false);
-        metronomeStatus.setMouseCursor (juce::MouseCursor::NormalCursor);
+        // 자동으로 안 찾았거나 못 찾은 곡도 눌러서 MIDI 박자를 넣을 수 있다
+        const bool offerMidi = engine.hasSong() && ! isInstallingTools();
+
+        setToolStatus (metronomeStatus, offerMidi ? K ("MIDI 박자 넣기") + K ("  ▾") : juce::String(), false,
+                       offerMidi ? K ("곡을 만든 DAW에서 내보낸 MIDI 파일의 템포·박자표를 메트로놈 박자로 씁니다. 박자 찾기 도구 없이도 됩니다.")
+                                 : juce::String());
+        metronomeStatus.setMouseCursor (offerMidi ? juce::MouseCursor::PointingHandCursor : juce::MouseCursor::NormalCursor);
         return;
     }
 
@@ -4002,7 +4050,24 @@ void MainComponent::refreshMetronomeStatus()
 void MainComponent::showMetronomeMenu()
 {
     if (! engine.hasBeatMap())
+    {
+        if (! engine.hasSong())
+            return;
+
+        juce::PopupMenu menu;
+        menu.addItem (1, K ("DAW에서 내보낸 MIDI 파일의 박자 쓰기 (변박 곡에 정확)"));
+
+        juce::Component::SafePointer<MainComponent> safe (this);
+        const int generation = songGeneration;
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (metronomeStatus), [safe, generation] (int result)
+        {
+            if (safe != nullptr && generation == safe->songGeneration && result == 1)
+                safe->importMidiBeats();
+        });
+
         return;
+    }
 
     const int bpm = juce::roundToInt (beatBpm);
     const int offset = juce::roundToInt (engine.metronomeOffsetMs.load());
@@ -4072,6 +4137,9 @@ void MainComponent::showMetronomeMenu()
         {
             songcache::beats (safe->songCache).deleteFile();
             safe->beatMethod.clear();
+            safe->beatBpm = 0.0;
+            safe->engine.setBeatMap ({});
+            safe->refreshMetronomeStatus();
             safe->startBeatAnalysis (true);
         }
         else if (result == shiftId)
@@ -4116,7 +4184,7 @@ void MainComponent::mouseUp (const juce::MouseEvent& e)
 
     if (isInstallingTools() && (e.eventComponent == &metronomeStatus || e.eventComponent == &songDrumsStatus))
         showToolInstallMenu (*e.eventComponent);
-    else if (e.eventComponent == &metronomeStatus && engine.hasBeatMap())
+    else if (e.eventComponent == &metronomeStatus && engine.hasSong())
         showMetronomeMenu();
 }
 
@@ -4192,7 +4260,7 @@ void MainComponent::offerToolInstall (bool separation)
             {
                 safe->metronomeButton.setToggleState (false, juce::dontSendNotification);
                 safe->engine.metronomeOn = false;
-                safe->setToolStatus (safe->metronomeStatus, {}, false);
+                safe->refreshMetronomeStatus();
             }
 
             return;
@@ -4252,7 +4320,7 @@ void MainComponent::finishToolInstall (bool ok, const juce::String& error)
         const auto details = error + "\n" + K ("설치 기록: ") + analysis::folderForInstall().getChildFile ("install-log.txt").getFullPathName();
 
         if (metronomeButton.getToggleState() || ! songDrumsButton.getToggleState())
-            setToolStatus (metronomeStatus, K ("도구를 설치하지 못했습니다"), true, details);
+            setMetronomeProblem (K ("도구를 설치하지 못했습니다"), true, details);
 
         if (songDrumsButton.getToggleState())
             setToolStatus (songDrumsStatus, K ("도구를 설치하지 못했습니다"), true, details);
@@ -4298,7 +4366,7 @@ void MainComponent::showToolInstallMenu (juce::Component& target)
         safe->metronomeButton.setToggleState (false, juce::dontSendNotification);
         safe->engine.metronomeOn = false;
         safe->songDrumsButton.setToggleState (false, juce::dontSendNotification);
-        safe->setToolStatus (safe->metronomeStatus, K ("설치를 그만두었습니다"), false);
+        safe->setMetronomeProblem (K ("설치를 그만두었습니다"), false);
         safe->setToolStatus (safe->songDrumsStatus, {}, false);
         safe->songDrumsStatus.setMouseCursor (juce::MouseCursor::NormalCursor);
     });

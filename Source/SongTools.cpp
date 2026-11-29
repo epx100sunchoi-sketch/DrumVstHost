@@ -707,7 +707,7 @@ void ProcessJob::run()
 }
 
 //==============================================================================
-bool beatsFromMidiFile (const juce::File& midiFile, const juce::File& beatsJsonOut, juce::String& error)
+bool beatsFromMidiFile (const juce::File& midiFile, double songSeconds, const juce::File& beatsJsonOut, juce::String& error)
 {
     juce::FileInputStream in (midiFile);
     juce::MidiFile midi;
@@ -757,7 +757,8 @@ bool beatsFromMidiFile (const juce::File& midiFile, const juce::File& beatsJsonO
         }
     }
 
-    if (lastTick <= 0.0)
+    // 음표 없이 템포·박자표만 든 파일(지휘 트랙만 내보낸 것)은 곡 길이만큼 박자를 만든다
+    if (lastTick <= 0.0 && tempos.empty() && sigs.empty())
     {
         error = K ("MIDI 파일이 비어 있습니다.");
         return false;
@@ -794,13 +795,20 @@ bool beatsFromMidiFile (const juce::File& midiFile, const juce::File& beatsJsonO
         return seconds;
     };
 
+    // 곡이 MIDI보다 길면 마지막 템포·박자표로 곡 끝까지 잇는다
+    double endTick = lastTick;
+    const double lastTempoSeconds = secondsAt (tempos.back().first);
+
+    if (songSeconds > lastTempoSeconds)
+        endTick = juce::jmax (endTick, tempos.back().first + (songSeconds - lastTempoSeconds) / tempos.back().second * ticksPerQuarter);
+
     juce::Array<juce::var> beats, downbeats;
     std::vector<double> intervals;
     double previous = -1.0;
 
     for (size_t s = 0; s < sigs.size(); ++s)
     {
-        const double end = s + 1 < sigs.size() ? sigs[s + 1].tick : lastTick;
+        const double end = s + 1 < sigs.size() ? sigs[s + 1].tick : endTick;
         const double beatTicks = ticksPerQuarter * 4.0 / sigs[s].denominator;
 
         for (int index = 0; beats.size() <= 100000; ++index)

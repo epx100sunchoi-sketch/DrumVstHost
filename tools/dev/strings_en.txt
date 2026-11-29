@@ -209,7 +209,6 @@ VST3 플러그인이 들어 있는 폴더 고르기	Choose a folder containing V
 분석 도구를 찾지 못했습니다	Analysis tools not found
 박자 분석에는 파이썬 가상환경(.venv)과 앱 폴더의 tools\\beats.py가 필요합니다.	Beat analysis needs the Python virtual environment (.venv) and tools\\beats.py in the app folder.
 박자 찾는 중…	Finding the beat…
-곡마다 처음 한 번만 찾습니다.	This is done once per song.
 박자 찾는 중…\s	Finding the beat…\s
 파이썬을 실행하지 못했습니다.	Could not run Python.
 박자를 찾지 못했습니다	Could not find the beat
@@ -530,3 +529,7 @@ MIDI에서 박자를 만들지 못했습니다(너무 짧습니다).	Could not b
 공간감: 방에서 친 것처럼	Space: like playing in a room
 드럼 소리 다듬기	Edit drum sound
 드럼에만 EQ·드라이브·컴프레서·리버브를 겁니다. 미리 듣기와 완성본에 똑같이 적용되고, 녹음 파일은 그대로 둡니다.	Applies EQ, drive, compressor and reverb to the drums only. Affects the preview and the final mix equally; the recorded files are untouched.
+MIDI 박자 넣기	Use MIDI beats
+곡을 만든 DAW에서 내보낸 MIDI 파일의 템포·박자표를 메트로놈 박자로 씁니다. 박자 찾기 도구 없이도 됩니다.	Uses the tempo map and time signatures of a MIDI file exported by your DAW as the metronome beats. Works without the beat-detection tool.
+눌러서 MIDI 파일의 박자를 쓸 수 있습니다.	Click to use the beats from a MIDI file instead.
+곡마다 처음 한 번만 찾습니다. 눌러서 MIDI 파일의 박자를 쓸 수도 있습니다.	Found once per song. You can also click to use beats from a MIDI file.

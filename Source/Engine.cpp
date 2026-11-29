@@ -1135,6 +1135,17 @@ double normaliseClickSpeed (double speed) noexcept
 {
     return speed >= 1.5 ? 2.0 : (speed <= 0.75 ? 0.5 : 1.0);
 }
+
+// 절반 빠르기에서 이 번호의 박을 치는가: 마디 첫 박부터 한 박 걸러(7/8처럼 홀수 박 마디에서도 첫 박은 늘 친다).
+// 첫 마디 첫 박 앞의 박(번호가 음수일 수도 있다)은 거기서 거슬러 센다.
+bool clickedAtHalfSpeed (const BeatMap& map, int index) noexcept
+{
+    for (int d = juce::jmin (index, (int) map.downbeat.size() - 1); d >= 0; --d)
+        if (map.downbeat[(size_t) d] != 0)
+            return (index - d) % 2 == 0;
+
+    return positiveModulo (index - firstDownbeatOf (map), 2) == 0;
+}
 } // namespace
 
 void Engine::setBeatMap (BeatMap map, double newClickSpeed)
@@ -1143,7 +1154,7 @@ void Engine::setBeatMap (BeatMap map, double newClickSpeed)
     const int firstDownbeat = firstDownbeatOf (map);
     const double speed = normaliseClickSpeed (newClickSpeed);
 
-    // 클릭 시각표: 2배면 박과 박 사이 한가운데에도 치고, 절반이면 마디 첫 박부터 한 박 걸러 친다.
+    // 클릭 시각표: 2배면 박과 박 사이 한가운데에도 치고, 절반이면 마디마다 첫 박부터 한 박 걸러 친다.
     // 높은 클릭은 원곡의 마디 첫 박에만 둔다(사이에 넣은 클릭은 낮은 클릭).
     BeatMap clicks;
     clicks.method = map.method;
@@ -1167,7 +1178,7 @@ void Engine::setBeatMap (BeatMap map, double newClickSpeed)
     {
         for (size_t i = 0; i < map.beats.size(); ++i)
         {
-            if (positiveModulo ((int) i - firstDownbeat, 2) == 0)
+            if (clickedAtHalfSpeed (map, (int) i))
             {
                 clicks.beats.push_back (map.beats[i]);
                 clicks.downbeat.push_back (map.downbeat[i]);
@@ -1251,7 +1262,7 @@ int Engine::prepareCountIn (double start)
 
     // 시작 위치 다음에 오는 박 바로 앞의 4박을 먼저 들려준다. 원곡은 정확히 start부터 시작한다.
     // 높은 클릭은 원곡의 마디 첫 박 자리에 둔다(곡 중간에서 시작해도 마디가 이어진다).
-    // 빠르기가 2배면 박 사이에도, 절반이면 원곡에서 치는 박과 같은 자리(마디 첫 박부터 한 박 걸러)에만 친다.
+    // 빠르기가 2배면 박 사이에도, 절반이면 원곡에서 치는 박과 같은 자리(마디마다 첫 박부터 한 박 걸러)에만 친다.
     int count = 0;
 
     for (int i = 0; i < 4; ++i)
@@ -1262,7 +1273,7 @@ int Engine::prepareCountIn (double start)
                                        : positiveModulo (index - beatMapFirstDownbeat, 4) == 0;
 
         // 예비박 클릭은 원곡 시작 위치보다 앞의 것만 둔다(시작 위치부터는 박자표에서 친다: 두 번 치지 않게).
-        if ((clickSpeed != 0.5 || positiveModulo (index - beatMapFirstDownbeat, 2) == 0) && t < start - 1.0e-9)
+        if ((clickSpeed != 0.5 || clickedAtHalfSpeed (beatMap, index)) && t < start - 1.0e-9)
         {
             countInBeats[(size_t) count] = t;
             countInAccent[(size_t) count] = accent;
