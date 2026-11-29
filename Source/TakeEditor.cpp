@@ -665,7 +665,7 @@ TakeEditor::TakeEditor (Engine& engineToUse, std::shared_ptr<TakePlayer> takeToU
     addChildComponent (*midiChip);
 
     quantizeButton.setButtonText (K ("박자 맞추기…"));
-    styleButton (quantizeButton, K ("친 음을 원곡 박 격자(8분~32분음표·셋잇단)에 가까워지게 옮기고, 지금 고른 드럼 VST로 드럼을 다시 만듭니다. 지금 상태의 연주가 기준이라 고스트 노트·고친 MIDI 위에도 쌓입니다. 처음 녹음부터 다시 하려면 '녹음 그대로 되돌리기'를 먼저 누르세요. 림·엣지·하이햇 페달은 그대로 둡니다."));
+    styleButton (quantizeButton, K ("친 음을 원곡 박 격자(8분~32분음표·셋잇단·바운스)에 가까워지게 옮기고, 지금 고른 드럼 VST로 드럼을 다시 만듭니다. 지금 상태의 연주가 기준이라 고스트 노트·고친 MIDI 위에도 쌓입니다. 처음 녹음부터 다시 하려면 '녹음 그대로 되돌리기'를 먼저 누르세요. 림·엣지·하이햇 페달은 그대로 둡니다."));
     quantizeButton.onClick = [this] { showQuantizeMenu(); };
     addChildComponent (quantizeButton);
 
@@ -888,10 +888,17 @@ juce::String TakeEditor::describeApplied (const juce::String& codes)
                              : step > 0.2  ? "16분음표" : "32분음표";
             out.add (K ("박자 맞추기") + "(" + K (name) + " " + bits[2] + "%)");
         }
+        else if (bits[0] == "bounce" && bits.size() >= 3)
+        {
+            const char* name = bits[1].getDoubleValue() > 0.3 ? "8분음표" : "16분음표";
+            out.add (K ("바운스") + "(" + K (name) + " " + bits[2] + "%)");
+        }
         else if (bits[0] == "ghosts" && bits.size() >= 2)
         {
             const int amount = bits[1].getIntValue();
-            out.add (K ("고스트 노트") + "(" + K (amount >= 2 ? "많이" : amount == 1 ? "보통" : "조금") + ")");
+            const int feel = bits.size() >= 3 ? bits[2].getIntValue() : 0;
+            out.add (K ("고스트 노트") + "(" + K (amount >= 2 ? "많이" : amount == 1 ? "보통" : "조금")
+                     + (feel == 2 ? ", " + K ("셔플에 맞춤") : feel == 1 ? ", " + K ("바운스에 맞춤") : juce::String()) + ")");
         }
         else if (bits[0] == "edited")
             out.add (K ("고친 MIDI"));
@@ -924,6 +931,24 @@ void TakeEditor::showQuantizeMenu()
         menu.addSubMenu (K (names[g]), sub);
     }
 
+    // 바운스(스윙): 두 칸 묶음의 뒤 칸을 늦춰 통통 튀는 느낌으로 맞춘다. 세기는 100%.
+    static constexpr double bounceSteps[] = { 0.25, 0.5 };
+    static constexpr double swings[] = { 0.54, 0.58, 0.62, 2.0 / 3.0 };
+    const char* swingNames[] = { "살짝 (54%)", "보통 (58%)", "많이 (62%)", "셋잇단 느낌 (66%)" };
+
+    juce::PopupMenu bounce;
+
+    for (int g = 0; g < 2; ++g)
+    {
+        bounce.addSectionHeader (K (g == 0 ? "16분 바운스" : "8분 바운스 (셔플)"));
+
+        for (int s = 0; s < 4; ++s)
+            bounce.addItem (200 + g * 10 + s, K (swingNames[s]));
+    }
+
+    menu.addSeparator();
+    menu.addSubMenu (K ("바운스 (뒤 음을 살짝 늦춰 통통 튀게)"), bounce);
+
     juce::Component::SafePointer<TakeEditor> safe (this);
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (quantizeButton), [safe] (int result)
@@ -931,10 +956,20 @@ void TakeEditor::showQuantizeMenu()
         if (safe == nullptr || result < 100 || safe->midiBusy || safe->onQuantize == nullptr)
             return;
 
+        if (result >= 200)
+        {
+            const int g = (result - 200) / 10, s = (result - 200) % 10;
+
+            if (g >= 0 && g < 2 && s >= 0 && s < 4)
+                safe->onQuantize (bounceSteps[g], 1.0, swings[s]);
+
+            return;
+        }
+
         const int g = (result - 100) / 10, s = (result - 100) % 10;
 
         if (g >= 0 && g < 4 && s >= 0 && s < 3)
-            safe->onQuantize (steps[g], strengths[s] / 100.0);
+            safe->onQuantize (steps[g], strengths[s] / 100.0, 0.5);
     });
 }
 
@@ -946,6 +981,7 @@ void TakeEditor::showGhostMenu()
     // 얼마나 넣을지만 고른다. 자리는 앱이 찾는다(세게 친 스네어 둘레의 빈 16분음표 자리).
     juce::PopupMenu menu;
     menu.addSectionHeader (K ("약한 스네어(고스트 노트)를 얼마나 넣을까요?"));
+    menu.addSectionHeader (K ("바운스·셔플 연주면 그 리듬 자리에 넣습니다"));
     menu.addItem (1, K ("조금: 세게 친 스네어 바로 앞"));
     menu.addItem (2, K ("보통: 세게 친 스네어 앞뒤"));
     menu.addItem (3, K ("많이: 빈 16분음표 자리 전부"));

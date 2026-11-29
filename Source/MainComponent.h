@@ -105,7 +105,7 @@ private:
     // 다듬기 창의 '고친 MIDI 불러오기': 고친 연주 MIDI를 원래 녹음과 맞춘 뒤(TakeMidi.h) 지금 드럼 VST로 드럼.wav를 다시 만든다.
     // 처음 녹음한 드럼은 '드럼 (녹음 그대로).wav'로 남기고, 끝나면 다듬기 창을 다시 연다(바꾸던 볼륨·타이밍은 이어 쓴다).
     void startMidiRebuild (const juce::File& editedMidi);
-    void startMidiQuantize (double stepBeats, double strength);   // 다듬기 창 '박자 맞추기'(takemidi::quantizeRaw)
+    void startMidiQuantize (double stepBeats, double strength, double swing);   // 다듬기 창 '박자 맞추기'·바운스(takemidi::quantizeRaw)
     using MidiJobPrepare = std::function<bool (const TakeInfo&, const juce::File& folder, takemidi::Rebuilt&, juce::String&)>;
     // appliedStamp: 성공하면 정보.xml의 적용된 보정 기록에 덧붙이는 코드(quantize:<박>:<세기%>, ghosts:<양>, edited, kit)
     void beginMidiJob (const juce::String& busyText, MidiJobPrepare prepare, const juce::String& appliedStamp = {});

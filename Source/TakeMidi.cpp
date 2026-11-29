@@ -179,6 +179,62 @@ double typicalInterval (const std::vector<double>& t, bool atEnd)
 
     return juce::jlimit (0.2, 2.0, medianOf (d, 0.5));
 }
+
+// 연주의 리듬 느낌. ratio: 두 칸 묶음(16분 바운스는 8분, 셔플은 4분)에서 뒤 음이 놓이는 자리.
+enum class Groove { straight = 0, bounce16 = 1, shuffle = 2 };
+
+struct Feel
+{
+    Groove kind = Groove::straight;
+    double ratio = 0.5;
+};
+
+// 마지막 타이밍 작업이 바운스 맞추기면 그대로 믿는다(54%처럼 약한 바운스는 타이밍만으로는 똑바로와 구분이 어렵다).
+// 아니면 친 타이밍을 잰다. 기준은 실제 드러머 데이터(Groove MIDI Dataset)를 나눌 때 쓴 것과 같다.
+Feel detectFeel (const std::vector<double>& noteBeats, const juce::String& applied)
+{
+    auto parts = juce::StringArray::fromTokens (applied, "|", "");
+    parts.removeEmptyStrings();
+
+    for (int i = parts.size(); --i >= 0;)
+    {
+        const auto bits = juce::StringArray::fromTokens (parts[i], ":", "");
+
+        if (bits[0] == "ghosts")
+            continue;   // 고스트는 타이밍을 바꾸지 않는다
+
+        if (bits[0] == "bounce" && bits.size() >= 3)
+        {
+            const int percent = bits[2].getIntValue();
+            return { bits[1].getDoubleValue() > 0.3 ? Groove::shuffle : Groove::bounce16,
+                     percent >= 66 ? 2.0 / 3.0 : juce::jlimit (0.5, 0.75, percent / 100.0) };
+        }
+
+        break;
+    }
+
+    std::vector<double> eighths, sixteenths;   // 8분·16분 뒤 음 언저리의 위치(묶음 안 0~1)
+
+    for (const double b : noteBeats)
+    {
+        const double p = b - std::floor (b);
+        const double q = 2.0 * b - std::floor (2.0 * b);
+
+        if (p >= 0.42 && p <= 0.72)
+            eighths.push_back (p);
+
+        if (q >= 0.42 && q <= 0.72)
+            sixteenths.push_back (q);
+    }
+
+    if (eighths.size() >= 6 && medianOf (eighths, 0.5) >= 0.60)
+        return { Groove::shuffle, medianOf (eighths, 0.5) };
+
+    if (sixteenths.size() >= 6 && medianOf (sixteenths, 0.5) >= 0.56)
+        return { Groove::bounce16, medianOf (sixteenths, 0.5) };
+
+    return {};
+}
 } // namespace
 
 Grid makeGrid (const Recording& r)
@@ -862,12 +918,14 @@ bool rebuild (const juce::File& folder, const TakeInfo& info, const juce::File& 
 }
 
 //============================================================================== 박자 맞추기
-bool quantizeRaw (const juce::File& sourceMidi, const TakeInfo& info, double stepBeats, double strength, Rebuilt& out, juce::String& error)
+bool quantizeRaw (const juce::File& sourceMidi, const TakeInfo& info, double stepBeats, double strength, Rebuilt& out, juce::String& error,
+                  double swing)
 {
     out = {};
     const double rate = info.sampleRate;
     const auto brand = (DrumModule::Brand) info.midiBrand;
     strength = juce::jlimit (0.0, 1.0, strength);
+    swing = juce::jlimit (0.5, 0.75, swing);
 
     if (rate <= 0.0 || info.lengthSamples <= 0 || stepBeats <= 0.0)
     {
@@ -940,7 +998,20 @@ bool quantizeRaw (const juce::File& sourceMidi, const TakeInfo& info, double ste
         if (noteOn && toGeneralMidi (brand, e.data[1]) >= 0)
         {
             const double beat = tempo.tickAt (item.seconds - info.midiStart) / tempo.ppqn;
-            const double target = std::round (beat / stepBeats) * stepBeats;
+            double target = std::round (beat / stepBeats) * stepBeats;
+
+            if (swing > 0.501)
+            {
+                // 바운스: 두 칸 묶음의 첫 자리와 뒤로 민 둘째 자리 가운데 가장 가까운 곳으로
+                const double pair = 2.0 * stepBeats;
+                const double start = std::floor (beat / pair) * pair;
+                target = start;
+
+                for (const double candidate : { start + swing * pair, start + pair })
+                    if (std::abs (candidate - beat) < std::abs (target - beat))
+                        target = candidate;
+            }
+
             const double newBeat = beat + strength * (target - beat);
             const double newSeconds = info.midiStart + tempo.secondsAt (newBeat * tempo.ppqn);
             const auto newSample = juce::jlimit<juce::int64> (0, info.lengthSamples - 1, (juce::int64) std::llround (newSeconds * rate));
@@ -1097,10 +1168,48 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
         return (double) (h & 0xffffffu) / (double) 0xffffffu;
     };
 
+    const auto feel = detectFeel (noteBeats, info.midiApplied);
+    out.feel = (int) feel.kind;
+
+    // 고스트 자리 사이가 좁은 느낌(바운스·셔플)에서는 겹침 판정도 좁힌다(똑바로면 0.2박 그대로)
+    const double spacing = feel.kind == Groove::bounce16 ? juce::jmin (feel.ratio * 0.5, 0.5 - feel.ratio * 0.5)
+                         : feel.kind == Groove::shuffle  ? juce::jmin (feel.ratio * 0.5, 1.0 - feel.ratio)
+                                                         : 0.25;
+    const double tooClose = juce::jmin (0.2, spacing * 0.9);
+
+    // 16분 바운스: 똑바른 16분 격자의 뒤 16분 자리만 늦춘다
+    const auto bounced = [&] (double straight)
+    {
+        if (feel.kind != Groove::bounce16)
+            return straight;
+
+        const double pair = std::floor (straight * 2.0 + 1.0e-6) * 0.5;
+        return straight - pair > 0.12 ? pair + feel.ratio * 0.5 : straight;
+    };
+
+    // 셔플 칸: 박마다 0, 가운데(ratio/2), 뒤 음(ratio). 칸 번호 ↔ 박 시각
+    const auto shuffleTime = [&] (int step)
+    {
+        const int beat = step >= 0 ? step / 3 : -((2 - step) / 3);
+        const int slot = step - beat * 3;
+        return beat + (slot == 0 ? 0.0 : (slot == 1 ? feel.ratio * 0.5 : feel.ratio));
+    };
+
+    const auto shuffleStep = [&] (double time)
+    {
+        int best = (int) std::floor (time) * 3;
+
+        for (int s = best - 1; s <= best + 3; ++s)
+            if (std::abs (shuffleTime (s) - time) < std::abs (shuffleTime (best) - time))
+                best = s;
+
+        return best;
+    };
+
     const auto snareNear = [&] (double beat)
     {
         for (const auto& s : snares)
-            if (std::abs (s.beat - beat) < 0.2)
+            if (std::abs (s.beat - beat) < tooClose)
                 return true;
 
         return false;
@@ -1114,7 +1223,7 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
             return;
 
         for (const double b : spots)
-            if (std::abs (b - beat) < 0.2)
+            if (std::abs (b - beat) < tooClose)
                 return;
 
         spots.push_back (beat);
@@ -1133,8 +1242,22 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
         bars.erase (std::unique (bars.begin(), bars.end()), bars.end());
 
         for (const int bar : bars)
-            for (int k = 1; k < beatsPerBar * 4; k += 2)
-                addSpot (bar * beatsPerBar + k * 0.25);
+        {
+            if (feel.kind == Groove::shuffle)
+            {
+                // 셔플은 박마다 가운데 음과 뒤 음 자리
+                for (int k = 0; k < beatsPerBar; ++k)
+                {
+                    addSpot (bar * beatsPerBar + k + feel.ratio * 0.5);
+                    addSpot (bar * beatsPerBar + k + feel.ratio);
+                }
+            }
+            else
+            {
+                for (int k = 1; k < beatsPerBar * 4; k += 2)
+                    addSpot (bounced (bar * beatsPerBar + k * 0.25));
+            }
+        }
     }
     else
     {
@@ -1145,21 +1268,43 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
             if ((double) s.velocity < anchorVelocity)
                 continue;
 
+            if (feel.kind == Groove::shuffle)
+            {
+                // 셔플: 바로 앞 = 앞 박의 뒤 음, 바로 뒤 = 이 박의 가운데 음(셔플 고스트의 대표 자리).
+                // 가끔 앞뒤 ±2·±4 칸에도 더 얹는다(데이터에서 많이 나온 자리)
+                const int step = shuffleStep (s.beat);
+                const double base = std::abs (shuffleTime (step) - s.beat) <= 0.12 ? shuffleTime (step) : s.beat;
+                addSpot (shuffleTime (step - 1));
+
+                if (amount >= 1)
+                {
+                    addSpot (shuffleTime (step + 1));
+
+                    if (hash01 (base, 11) < 0.35)
+                        addSpot (shuffleTime (step + (hash01 (base, 12) < 0.45 ? -2 : 2)));
+
+                    if (hash01 (base, 13) < 0.25)
+                        addSpot (shuffleTime (step + (hash01 (base, 14) < 0.45 ? -4 : 4)));
+                }
+
+                continue;
+            }
+
             const double snapped = std::round (s.beat * 4.0) / 4.0;
             const double base = std::abs (s.beat - snapped) <= 0.12 ? snapped : s.beat;
-            addSpot (base - 0.25);
+            addSpot (bounced (base - 0.25));
 
             if (amount >= 1)
             {
-                addSpot (base + 0.25);
+                addSpot (bounced (base + 0.25));
 
                 // 다양화: 실제 드러머 데이터(Groove MIDI Dataset)에서 백비트 둘레 16분 ±2·±3 자리에도
                 // 고스트가 꽤 나오는 비율을 따라, 가끔만 더 얹는다. 기본 자리는 늘 들어가므로 빠지는 일은 없다.
                 if (hash01 (base, 11) < 0.35)
-                    addSpot (base + (hash01 (base, 12) < 0.45 ? -0.5 : 0.5));
+                    addSpot (bounced (base + (hash01 (base, 12) < 0.45 ? -0.5 : 0.5)));
 
                 if (hash01 (base, 13) < 0.25)
-                    addSpot (base + (hash01 (base, 14) < 0.45 ? -0.75 : 0.75));
+                    addSpot (bounced (base + (hash01 (base, 14) < 0.45 ? -0.75 : 0.75)));
             }
         }
     }
@@ -1168,8 +1313,9 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo& info, int amount, 
 
     for (const double beat : spots)
     {
-        // 다양화: 세기는 친 스네어 가운데 세기의 20~36%(실제 드러머 분포), 타이밍은 ±0.015박쯤 흔들린다
-        const int velocity = juce::jlimit (12, 36, juce::roundToInt (median * (0.20 + 0.16 * hash01 (beat, 2))));
+        // 다양화: 세기는 친 스네어 가운데 세기의 20~36%(실제 드러머 분포, 셔플은 17~33%), 타이밍은 ±0.015박쯤 흔들린다
+        const double lowest = feel.kind == Groove::shuffle ? 0.17 : 0.20;
+        const int velocity = juce::jlimit (12, 36, juce::roundToInt (median * (lowest + 0.16 * hash01 (beat, 2))));
         const double playedBeat = juce::jmax (0.0, beat + (hash01 (beat, 3) * 2.0 - 1.0) * 0.015);
 
         const double seconds = info.midiStart + tempo.secondsAt (playedBeat * tempo.ppqn);

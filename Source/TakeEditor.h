@@ -34,7 +34,7 @@ public:
 
     // 연주 MIDI: 고친 MIDI 파일로 드럼을 다시 만들기, 앱 안 박자 맞추기, 녹음 그대로 되돌리기. 메인 창이 작업을 돌리고 결과를 알려 준다.
     std::function<void (const juce::File&)> onImportMidi;
-    std::function<void (double stepBeats, double strength)> onQuantize;
+    std::function<void (double stepBeats, double strength, double swing)> onQuantize;   // swing 0.5 = 똑바로
     std::function<void()> onRerenderKit;   // 연주는 그대로, 지금 드럼 VST·킷 소리로 드럼.wav를 다시 만든다
     std::function<void (int amount)> onAddGhosts;   // 약한 스네어(고스트 노트) 넣기: 0 조금, 1 보통, 2 많이
     std::function<void()> onRestoreRecordedDrums;

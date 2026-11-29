@@ -3146,10 +3146,10 @@ void MainComponent::openTakeEditor (const juce::File& takeFolder)
                 safe->startMidiRebuild (file);
         };
 
-        editor->onQuantize = [safe] (double stepBeats, double strength)
+        editor->onQuantize = [safe] (double stepBeats, double strength, double swing)
         {
             if (safe != nullptr)
-                safe->startMidiQuantize (stepBeats, strength);
+                safe->startMidiQuantize (stepBeats, strength, swing);
         };
 
         editor->onRerenderKit = [safe]
@@ -3259,16 +3259,19 @@ void MainComponent::startMidiRebuild (const juce::File& editedMidi)
 
 // 다듬기 창 '박자 맞추기': 연주를 원곡 박 격자에 끌어당겨, 고친 MIDI와 같은 길로 드럼을 다시 만든다.
 // 지금 상태의 연주(연주 (고친 뒤).mid)가 기준이라 고스트 노트·고친 MIDI 위에도 쌓인다. 처음부터는 '녹음 그대로 되돌리기'로.
-void MainComponent::startMidiQuantize (double stepBeats, double strength)
+void MainComponent::startMidiQuantize (double stepBeats, double strength, double swing)
 {
+    const auto stamp = swing > 0.501 ? "bounce:" + juce::String (stepBeats) + ":" + juce::String (juce::roundToInt (swing * 100.0))
+                                     : "quantize:" + juce::String (stepBeats) + ":" + juce::String (juce::roundToInt (strength * 100.0));
+
     beginMidiJob (K ("박자를 맞추는 중…"),
-                  [stepBeats, strength] (const TakeInfo& info, const juce::File& folder, takemidi::Rebuilt& out, juce::String& error)
+                  [stepBeats, strength, swing] (const TakeInfo& info, const juce::File& folder, takemidi::Rebuilt& out, juce::String& error)
                   {
                       const auto current = TakeFiles::currentMidiIn (folder);
                       const auto source = current.existsAsFile() ? current : TakeFiles::rawMidiIn (folder);
-                      return takemidi::quantizeRaw (source, info, stepBeats, strength, out, error);
+                      return takemidi::quantizeRaw (source, info, stepBeats, strength, out, error, swing);
                   },
-                  "quantize:" + juce::String (stepBeats) + ":" + juce::String (juce::roundToInt (strength * 100.0)));
+                  stamp);
 }
 
 void MainComponent::beginMidiJob (const juce::String& busyText, MidiJobPrepare prepare, const juce::String& appliedStamp)
@@ -3406,6 +3409,9 @@ void MainComponent::finishMidiRebuild (const juce::File& folder, bool ok, const 
     // 적용된 보정 기록(정보.xml): 다듬기 창이 '적용된 보정' 줄로 보여 준다. 같은 것을 연달아 하면 한 번만 적는다.
     if (appliedStamp.isNotEmpty())
     {
+        // 바운스·셔플에 맞춰 넣은 고스트는 그렇게 적는다
+        const auto stamp = appliedStamp.startsWith ("ghosts:") && summary.feel > 0 ? appliedStamp + ":" + juce::String (summary.feel)
+                                                                                  : appliedStamp;
         TakeInfo onDisk;
 
         if (onDisk.load (folder) && onDisk.hasMidi)
@@ -3413,8 +3419,8 @@ void MainComponent::finishMidiRebuild (const juce::File& folder, bool ok, const 
             auto parts = juce::StringArray::fromTokens (onDisk.midiApplied, "|", "");
             parts.removeEmptyStrings();
 
-            if (parts.isEmpty() || parts[parts.size() - 1] != appliedStamp)
-                parts.add (appliedStamp);
+            if (parts.isEmpty() || parts[parts.size() - 1] != stamp)
+                parts.add (stamp);
 
             onDisk.midiApplied = parts.joinIntoString ("|");
             onDisk.save (folder);

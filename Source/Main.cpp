@@ -706,6 +706,147 @@ private:
         }
 
         {
+            // 바운스: 똑바로 친 16분(0·0.25·0.5·0.75·1박)은 58%면 0·0.29·0.5·0.79·1박으로, 8분은 셋잇단이면 0·0.667·1·1.667박으로.
+            // 이미 바운스에 맞게 친 음(0.29박)은 그대로여야 한다. 120BPM이라 1박 = 22050샘플.
+            const auto swingFile = folder.getChildFile ("selftest-swing.mid");
+
+            const auto check = [&] (const juce::String& label, const std::vector<double>& played, double step, double swing,
+                                    const std::vector<double>& wanted)
+            {
+                juce::MidiFile midi;
+                juce::MidiMessageSequence track;
+                track.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0.0);
+
+                for (const double beat : played)
+                {
+                    track.addEvent (juce::MidiMessage::noteOn (10, 38, (juce::uint8) 100), beat * 960.0);
+                    track.addEvent (juce::MidiMessage::noteOff (10, 38), beat * 960.0 + 40.0);
+                }
+
+                midi.setTicksPerQuarterNote (960);
+                midi.addTrack (track);
+                swingFile.deleteFile();
+
+                {
+                    juce::FileOutputStream stream (swingFile);
+                    midi.writeTo (stream);
+                }
+
+                TakeInfo at = info;
+                at.sampleRate = 44100.0;
+                at.lengthSamples = 44100 * 4;
+                at.midiStart = 0.0;
+
+                takemidi::Rebuilt q;
+                juce::String err;
+                const bool ok = takemidi::quantizeRaw (swingFile, at, step, 1.0, q, err, swing);
+                std::vector<juce::int64> got;
+
+                for (const auto& ev : q.events)
+                    if (ev.size == 3 && (ev.data[0] & 0xf0) == 0x90 && ev.data[2] > 0)
+                        got.push_back (ev.sample);
+
+                bool same = got.size() == wanted.size();
+                juce::String text;
+
+                for (size_t i = 0; i < got.size(); ++i)
+                {
+                    text << " " << juce::String ((double) got[i] / 22050.0, 3);
+                    same = same && std::abs ((double) got[i] - wanted[i] * 22050.0) <= 2.0;
+                }
+
+                log ("take midi " + label + ": " + juce::String (ok ? "ok" : "FAILED " + err) + ", beats" + text
+                     + (ok && same ? "  [as expected]" : "  [UNEXPECTED]"));
+            };
+
+            check ("bounce 16th 58%", { 0.0, 0.25, 0.5, 0.75, 1.0 }, 0.25, 0.58, { 0.0, 0.29, 0.5, 0.79, 1.0 });
+            check ("bounce 16th keeps swung notes", { 0.29, 0.51, 0.78 }, 0.25, 0.58, { 0.29, 0.5, 0.79 });
+            check ("bounce 8th triplet", { 0.0, 0.5, 1.0, 1.5 }, 0.5, 2.0 / 3.0, { 0.0, 2.0 / 3.0, 1.0, 1.0 + 2.0 / 3.0 });
+            swingFile.deleteFile();
+        }
+
+        {
+            // 고스트가 리듬 느낌을 따르는지: 8박(4/4 두 마디), 백비트 스네어(100) + 하이햇이 그 느낌으로.
+            // 알아낸 느낌과, 넣은 고스트가 모두 그 느낌의 칸(박 안 위치)에 있는지 본다.
+            const auto grooveFile = folder.getChildFile ("selftest-groove.mid");
+
+            const auto ghostFeel = [&] (const juce::String& label, const std::vector<double>& hats, const juce::String& applied, int amount,
+                                        int wantFeel, const std::vector<double>& slots)
+            {
+                juce::MidiFile midi;
+                juce::MidiMessageSequence track;
+                track.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0.0);
+
+                const auto hit = [&] (int note, int velocity, double beat)
+                {
+                    track.addEvent (juce::MidiMessage::noteOn (10, note, (juce::uint8) velocity), beat * 960.0);
+                    track.addEvent (juce::MidiMessage::noteOff (10, note), beat * 960.0 + 40.0);
+                };
+
+                for (int beat = 0; beat < 8; ++beat)
+                {
+                    for (const double p : hats)
+                        hit (42, 70, beat + p);
+
+                    hit (beat % 2 == 1 ? 38 : 36, beat % 2 == 1 ? 100 : 90, (double) beat);
+                }
+
+                midi.setTicksPerQuarterNote (960);
+                midi.addTrack (track);
+                grooveFile.deleteFile();
+
+                {
+                    juce::FileOutputStream stream (grooveFile);
+                    midi.writeTo (stream);
+                }
+
+                TakeInfo at = info;
+                at.sampleRate = 44100.0;
+                at.lengthSamples = 44100 * 6;
+                at.midiStart = 0.0;
+                at.midiBeatsPerBar = 4;
+                at.midiApplied = applied;
+
+                takemidi::Rebuilt g;
+                juce::String err;
+                const bool ok = takemidi::addGhosts (grooveFile, at, amount, g, err);
+                int ghosts = 0, onSlot = 0;
+                juce::String phases;
+
+                for (const auto& ev : g.events)
+                {
+                    if (ev.size != 3 || (ev.data[0] & 0xf0) != 0x90 || ev.data[2] == 0 || ev.data[1] != 38 || ev.data[2] > 45)
+                        continue;
+
+                    const double beat = (double) ev.sample / 22050.0;
+                    const double phase = beat - std::floor (beat);
+                    ++ghosts;
+
+                    for (const double s : slots)
+                        if (std::abs (phase - s) < 0.025 || std::abs (phase - 1.0 - s) < 0.025)
+                        {
+                            ++onSlot;
+                            break;
+                        }
+
+                    if (ghosts <= 8)
+                        phases << " " << juce::String (phase, 2);
+                }
+
+                log ("take midi ghost feel " + label + ": " + (ok ? "ok" : "FAILED " + err) + ", feel " + juce::String (g.feel)
+                     + ", ghosts " + juce::String (ghosts) + " on slots " + juce::String (onSlot) + ", phases" + phases
+                     + (ok && g.feel == wantFeel && ghosts >= 6 && onSlot == ghosts ? "  [as expected]" : "  [UNEXPECTED]"));
+            };
+
+            ghostFeel ("straight", { 0.0, 0.5 }, {}, 1, 0, { 0.0, 0.25, 0.5, 0.75 });
+            ghostFeel ("shuffle", { 0.0, 2.0 / 3.0 }, {}, 1, 2, { 0.0, 1.0 / 3.0, 2.0 / 3.0 });
+            ghostFeel ("shuffle, many", { 0.0, 2.0 / 3.0 }, {}, 2, 2, { 1.0 / 3.0, 2.0 / 3.0 });
+            ghostFeel ("bounce16", { 0.0, 0.29, 0.5, 0.79 }, {}, 1, 1, { 0.0, 0.29, 0.5, 0.79 });
+            ghostFeel ("bounce16 from fix record", { 0.0, 0.27, 0.5, 0.77 }, "bounce:0.25:54|ghosts:0", 1, 1, { 0.0, 0.27, 0.5, 0.77 });
+            grooveFile.deleteFile();
+        }
+
+        {
             // MIDI 박자 가져오기: 7/8 박자표와 템포 변화가 있어도 박(8분음표)과 마디 첫 박이 정확히 나와야 한다
             juce::MidiFile midi;
             juce::MidiMessageSequence track;
