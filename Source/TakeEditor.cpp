@@ -453,6 +453,7 @@ TakeEditor::TakeEditor (Engine& engineToUse, std::shared_ptr<TakePlayer> takeToU
     addAndMakeVisible (*rewindButton);
 
     styleLabel (timeLabel, 15.0f, ui::text);
+    timeLabel.setFont (ui::mono (14.5f));
     addAndMakeVisible (timeLabel);
 
     styleLabel (rangeLabel, 14.0f, ui::textDim);

@@ -347,7 +347,7 @@ public:
 
         if (total > 0.0)
         {
-            g.setColour (juce::Colour (0xff4c525d));
+            g.setColour (juce::Colour (0xff434a56));
             thumbnail.drawChannel (g, inner, 0.0, total, 0, 1.0f);
 
             const int played = juce::roundToInt (inner.getWidth() * proportion);
@@ -362,8 +362,10 @@ public:
         }
 
         const float x = (float) inner.getX() + (float) inner.getWidth() * (float) proportion;
-        g.setColour (ui::text);
-        g.fillRect (x - 1.0f, bounds.getY() + 4.0f, 2.0f, bounds.getHeight() - 8.0f);
+        g.setColour (ui::accent.withAlpha (0.22f));
+        g.fillRect (x - 2.5f, bounds.getY() + 3.0f, 5.0f, bounds.getHeight() - 6.0f);
+        g.setColour (ui::accent);
+        g.fillRect (x - 1.0f, bounds.getY() + 3.0f, 2.0f, bounds.getHeight() - 6.0f);
     }
 
     void mouseDown (const juce::MouseEvent& e) override { seekTo (e.x); }
@@ -989,6 +991,11 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     openSongButton.onClick = [this] { browseForSong(); };
     addAndMakeVisible (openSongButton);
 
+    pastSongsButton.setButtonText (K ("지난 노래"));
+    styleButton (pastSongsButton, K ("전에 열었던 노래 목록입니다. 찾아 둔 박자와 드럼 뺀 소리를 기다림 없이 그대로 다시 쓰고, 지우기도 여기서 합니다."));
+    pastSongsButton.onClick = [this] { showPastSongsMenu(); };
+    addAndMakeVisible (pastSongsButton);
+
     styleLabel (songName, 15.5f, ui::textDim);
     songName.setText (K ("아직 고른 곡이 없습니다"), juce::dontSendNotification);
     addAndMakeVisible (songName);
@@ -1010,6 +1017,7 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     addAndMakeVisible (*rewindButton);
 
     styleLabel (timeLabel, 15.0f, ui::text);
+    timeLabel.setFont (ui::mono (14.5f));
     timeLabel.setText ("0:00 / 0:00", juce::dontSendNotification);
     addAndMakeVisible (timeLabel);
 
@@ -1060,6 +1068,20 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     engine.metronomeVolume = (float) (metronomeVolume.getValue() / 100.0);
     metronomeVolume.onValueChange = [this] { engine.metronomeVolume = (float) (metronomeVolume.getValue() / 100.0); };
     addAndMakeVisible (metronomeVolume);
+
+    engine.metronomeUniform = settings.getBoolValue ("metronomeUniform", false);
+
+    // 버튼 아이콘(assets/icons의 Lucide): 글자 왼쪽에 작게 단다
+    ui::setButtonIcon (openSongButton, "folder-open");
+    ui::setButtonIcon (pastSongsButton, "history");
+    ui::setButtonIcon (recordingsButton, "archive");
+    ui::setButtonIcon (metronomeButton, "timer");
+    ui::setButtonIcon (songDrumsButton, "drum");
+    ui::setButtonIcon (editorButton, "sliders-horizontal");
+    ui::setButtonIcon (padButton, "layout-grid");
+    ui::setButtonIcon (settingsButton, "settings");
+    ui::setButtonIcon (languageButton, "languages");
+    ui::setButtonIcon (monitorButton, "activity");
 
     for (auto* label : { &metronomeStatus, &songDrumsStatus })
     {
@@ -1196,6 +1218,7 @@ void MainComponent::saveSession()
     settings.setValue ("songToneOpen", songRow->isToneOpen());
     settings.setValue ("metronomeVolume", metronomeVolume.getValue());
     settings.setValue ("metronomeOn", metronomeButton.getToggleState());
+    settings.setValue ("metronomeUniform", engine.metronomeUniform.load());
     settings.setValue ("songDrumsOff", songDrumsButton.getToggleState());
     settings.setValue ("countIn", engine.countInEnabled.load());
 }
@@ -1280,26 +1303,15 @@ void MainComponent::paint (juce::Graphics& g)
             g.fillRect (0, area.getY(), getWidth(), 1);
         }
 
-        const juce::Rectangle<float> badge ((float) sidePad, (float) (area.getY() + sectionTop), 24.0f, 24.0f);
+        // 번호는 작은 모노 숫자, 제목은 자간을 넓힌 작은 글자. 끝낸 단계는 주황으로 표시한다.
+        const juce::Rectangle<int> badge (sidePad, area.getY() + sectionTop, 30, titleHeight);
 
-        if (done[i])
-        {
-            g.setColour (ui::accent);
-            g.fillEllipse (badge);
-            g.setColour (ui::onAccent);
-        }
-        else
-        {
-            g.setColour (ui::outline);
-            g.drawEllipse (badge.reduced (0.75f), 1.5f);
-            g.setColour (ui::textDim);
-        }
+        g.setColour (done[i] ? ui::accent : ui::textDim);
+        g.setFont (ui::mono (12.5f, true));
+        g.drawText ("0" + juce::String (i + 1), badge, juce::Justification::centredLeft);
 
-        g.setFont (ui::font (14.5f, true));
-        g.drawText (juce::String (i + 1), badge, juce::Justification::centred);
-
-        g.setColour (ui::text);
-        g.setFont (ui::font (17.0f, true));
+        g.setColour (done[i] ? ui::text : ui::textDim);
+        g.setFont (ui::font (13.5f, true).withExtraKerningFactor (0.09f));
         g.drawText (K (titles[i]), contentLeft, area.getY() + sectionTop, 300, titleHeight, juce::Justification::centredLeft);
     }
 
@@ -1491,6 +1503,8 @@ void MainComponent::resized()
         int cy = y + sectionTop + titleHeight + 8;
         juce::Rectangle<int> fileRow (contentLeft, cy, contentWidth, 34);
         openSongButton.setBounds (fileRow.removeFromLeft (104));
+        fileRow.removeFromLeft (8);
+        pastSongsButton.setBounds (fileRow.removeFromLeft (96));
         fileRow.removeFromLeft (12);
         songName.setBounds (fileRow);
         cy += 34 + 8;
@@ -2741,6 +2755,146 @@ void MainComponent::browseForSong()
                           });
 }
 
+// 레딧 피드백: 변박 곡은 박자 찾기가 마디 첫 박을 놓친다. DAW에서 내보낸 MIDI의 템포맵·박자표를 그대로 쓴다.
+void MainComponent::importMidiBeats()
+{
+    auto startFolder = juce::File (settings.getValue ("lastMidiBeatsFolder"));
+
+    if (! startFolder.isDirectory())
+        startFolder = juce::File (settings.getValue ("lastSongFolder"));
+
+    if (! startFolder.isDirectory())
+        startFolder = juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+
+    chooser = std::make_unique<juce::FileChooser> (
+        K ("박자를 가져올 MIDI 파일 고르기 (원곡과 같은 위치에서 시작해야 맞습니다)"), startFolder, "*.mid;*.midi");
+
+    const int generation = songGeneration;
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                          [safe, generation] (const juce::FileChooser& fc)
+    {
+        const auto file = fc.getResult();
+
+        if (safe == nullptr || generation != safe->songGeneration || ! file.existsAsFile())
+            return;
+
+        safe->settings.setValue ("lastMidiBeatsFolder", file.getParentDirectory().getFullPathName());
+
+        juce::String error;
+
+        if (! beatsFromMidiFile (file, songcache::beats (safe->songCache), error))
+        {
+            safe->setToolStatus (safe->metronomeStatus, error, true);
+            return;
+        }
+
+        // MIDI 박자는 마디 첫 박이 정확하므로, 전에 옮겨 둔 '높은 클릭' 자리는 지운다
+        downbeatShiftFile (safe->songCache).deleteFile();
+        safe->showBeatMap();
+    });
+}
+
+// '지난 노래': 박자나 드럼 분리를 해 둔 곡(곡 분석 폴더) 목록. 분석 결과를 그대로 다시 쓰므로 기다릴 필요가 없다.
+void MainComponent::showPastSongsMenu()
+{
+    struct Entry
+    {
+        juce::File folder, source;
+        juce::String name;
+        bool separated = false;
+        juce::int64 size = 0;
+    };
+
+    std::vector<Entry> entries;
+
+    for (const auto& folder : songcache::rootFolder().findChildFiles (juce::File::findDirectories, false))
+    {
+        Entry e;
+        e.folder = folder;
+        e.separated = songcache::hasStems (folder);
+
+        if (! e.separated && ! songcache::beats (folder).existsAsFile())
+            continue;   // 분석한 게 없는 폴더(쓰다 만 것)는 보여 주지 않는다
+
+        e.name = folder.getFileName().dropLastCharacters (11);   // "<곡 이름> <해시 10자>"에서 곡 이름만
+        e.source = juce::File (folder.getChildFile ("source.txt").loadFileAsString().trim());
+
+        if (! e.source.existsAsFile() && songcache::original (folder).getSize() <= 1000)
+            continue;   // 열 수 있는 파일이 없다
+
+        for (const auto& f : folder.findChildFiles (juce::File::findFiles, true))
+            e.size += f.getSize();
+
+        entries.push_back (std::move (e));
+    }
+
+    std::sort (entries.begin(), entries.end(),
+               [] (const Entry& a, const Entry& b) { return a.folder.getLastModificationTime() > b.folder.getLastModificationTime(); });
+
+    juce::PopupMenu menu;
+
+    if (entries.empty())
+        menu.addItem (1, K ("아직 없습니다. 노래를 열고 메트로놈이나 '원곡 드럼'을 쓰면 여기에 모입니다."), false);
+
+    for (int i = 0; i < (int) entries.size(); ++i)
+    {
+        const auto& e = entries[(size_t) i];
+
+        juce::PopupMenu sub;
+        sub.addItem (100 + i * 10 + 1, K ("열기"));
+        sub.addItem (100 + i * 10 + 2, K ("분석 지우기 (") + juce::File::descriptionOfSizeInBytes (e.size) + ")",
+                     e.folder != songCache);   // 지금 연 노래의 분석은 지우지 않는다
+
+        menu.addSubMenu (e.name + (e.separated ? K ("  [드럼 뺌]") : juce::String()), sub);
+    }
+
+    juce::Component::SafePointer<MainComponent> safe (this);
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&pastSongsButton), [safe, entries] (int result)
+    {
+        if (safe == nullptr || result < 100)
+            return;
+
+        const auto& e = entries[(size_t) ((result - 100) / 10)];
+
+        if ((result - 100) % 10 == 1)
+        {
+            if (e.source.existsAsFile())
+            {
+                safe->loadSong (e.source);
+            }
+            else
+            {
+                // 원본 파일이 없으면(옮겼거나 예전 분석) 폴더에 복사해 둔 원곡을 연다. 분석 폴더도 그대로 쓴다.
+                safe->forcedSongCache = e.folder;
+                safe->loadSong (songcache::original (e.folder));
+
+                if (safe->engine.getSongFile() == songcache::original (e.folder))
+                    safe->songName.setText (e.name, juce::dontSendNotification);
+            }
+
+            return;
+        }
+
+        // 분석 지우기: 다시 쓰려면 박자·드럼 분리를 새로 해야 하므로 한 번 물어본다
+        auto options = juce::MessageBoxOptions()
+                           .withIconType (juce::MessageBoxIconType::QuestionIcon)
+                           .withAssociatedComponent (safe.getComponent())
+                           .withTitle (K ("분석 지우기"))
+                           .withMessage (e.name + K ("\n\n이 노래의 박자·드럼 분리 결과를 지웁니다. 다시 쓰려면 분석을 새로 해야 합니다."))
+                           .withButton (K ("분석 지우기"))
+                           .withButton (K ("취소"));
+
+        juce::AlertWindow::showAsync (options, [safe, e] (int answer)
+        {
+            if (safe != nullptr && answer == 1 && e.folder != safe->songCache)
+                e.folder.deleteRecursively();
+        });
+    });
+}
+
 void MainComponent::loadSong (const juce::File& file)
 {
     juce::String error;
@@ -2755,6 +2909,7 @@ void MainComponent::loadSong (const juce::File& file)
     }
     else
     {
+        forcedSongCache = juce::File();   // '지난 노래'에서 열다 실패했으면 다음 노래에 섞이지 않게
         setSongStatus (error, true, 8);
     }
 
@@ -3560,7 +3715,14 @@ void MainComponent::prepareSongTools()
     copyingOriginal = false;
     stemsPendingAfterRecording = false;
     beatBpm = 0.0;
-    songCache = songcache::folderFor (engine.getSongFile());
+    beatMethod.clear();
+    const auto forced = forcedSongCache;
+    forcedSongCache = juce::File();
+    songCache = forced.isDirectory() ? forced : songcache::folderFor (engine.getSongFile());
+
+    // '지난 노래' 목록에서 바로 다시 열 수 있게 원본 파일 자리를 적어 둔다
+    if (forced == juce::File() && songCache.isDirectory())
+        songCache.getChildFile ("source.txt").replaceWithText (engine.getSongFile().getFullPathName());
 
     // 이 곡에 맞춰 둔 클릭 빠르기·시점(없으면 그대로)
     const auto tweak = readMetronomeTweak (songCache);
@@ -3605,6 +3767,13 @@ void MainComponent::ensureAnalysisCopy (std::function<void (bool, const juce::St
 {
     // 분석·분리는 앱이 직접 해독한 같은 WAV로 해야 시각이 정확히 맞는다(MP3를 따로 읽으면 수십 ms 어긋날 수 있다).
     const auto destination = songcache::original (songCache);
+
+    // 분석을 시작하는 곡은 폴더를 만들며 원본 파일 자리도 적는다('지난 노래' 목록에서 다시 열 때 쓴다)
+    if (! songCache.isDirectory() && songCache == songcache::folderFor (engine.getSongFile()))
+    {
+        songCache.createDirectory();
+        songCache.getChildFile ("source.txt").replaceWithText (engine.getSongFile().getFullPathName());
+    }
 
     if (destination.getSize() > 1000)
     {
@@ -3772,6 +3941,7 @@ bool MainComponent::showBeatMap()
 
     shiftDownbeats (map, readDownbeatShift (songCache));
     beatBpm = map.bpm;
+    beatMethod = map.method;
 
     const auto tweak = readMetronomeTweak (songCache);
     clickSpeed = tweak.speed;
@@ -3815,6 +3985,9 @@ void MainComponent::refreshMetronomeStatus()
 
     juce::String text = juce::String (juce::roundToInt (beatBpm * clickSpeed)) + " BPM";
 
+    if (beatMethod == "midi")
+        text << " (MIDI)";
+
     if (clickSpeed == 2.0)
         text << K (" (2배)");
     else if (clickSpeed == 0.5)
@@ -3828,7 +4001,7 @@ void MainComponent::refreshMetronomeStatus()
 
     setToolStatus (metronomeStatus, text + K ("  ▾"), false,
                    K ("원곡에서 찾은 박자입니다. 눌러서 클릭 빠르기(2배·절반), 클릭 시점(반 박·1/4박·5ms씩 앞당기기·늦추기), "
-                      "'재생 전에 4박 세기', 높은 클릭(마디 첫 박) 위치를 고칩니다. 곡마다 따로 기억합니다."));
+                      "'재생 전에 4박 세기', 높은 클릭(마디 첫 박) 위치를 고치거나 모든 클릭을 같은 소리로 바꿉니다. 곡마다 따로 기억합니다."));
     metronomeStatus.setMouseCursor (juce::MouseCursor::PointingHandCursor);
 }
 
@@ -3843,7 +4016,7 @@ void MainComponent::showMetronomeMenu()
     const double beatMs = beatBpm > 0.0 ? 60000.0 / (beatBpm * clickSpeed) : 500.0;
     enum
     {
-        countInId = 1, shiftId = 2,
+        countInId = 1, shiftId = 2, uniformId = 3, midiImportId = 4, midiRevertId = 5,
         speedNormalId = 10, speedDoubleId = 11, speedHalfId = 12,
         earlierHalfId = 20, laterHalfId = 21, earlierQuarterId = 22, laterQuarterId = 23,
         earlierFineId = 24, laterFineId = 25, offsetResetId = 26
@@ -3851,7 +4024,8 @@ void MainComponent::showMetronomeMenu()
 
     juce::PopupMenu menu;
     menu.addItem (countInId, K ("재생 전에 4박 세기"), true, engine.countInEnabled.load());
-    menu.addItem (shiftId, K ("높은 클릭(마디 첫 박)을 한 박 뒤로 옮기기"));
+    menu.addItem (uniformId, K ("모든 클릭을 같은 소리로 (변박 곡에서 마디 첫 박이 틀릴 때)"), true, engine.metronomeUniform.load());
+    menu.addItem (shiftId, K ("높은 클릭(마디 첫 박)을 한 박 뒤로 옮기기"), ! engine.metronomeUniform.load());
 
     menu.addSectionHeader (K ("클릭 빠르기"));
     menu.addItem (speedNormalId, K ("찾은 박마다 (") + juce::String (bpm) + " BPM)", true, clickSpeed == 1.0);
@@ -3871,6 +4045,12 @@ void MainComponent::showMetronomeMenu()
     menu.addItem (laterFineId, K ("▷ 5ms 늦추기 (클릭이 조금 급하게 들릴 때)"), canLater);
     menu.addItem (offsetResetId, K ("시점 처음대로 (0ms)"), offset != 0);
 
+    menu.addSectionHeader (K ("박자 바꾸기"));
+    menu.addItem (midiImportId, K ("DAW에서 내보낸 MIDI 파일의 박자 쓰기 (변박 곡에 정확)"));
+
+    if (beatMethod == "midi")
+        menu.addItem (midiRevertId, K ("원곡에서 찾은 박자로 되돌리기"));
+
     juce::Component::SafePointer<MainComponent> safe (this);
     const int generation = songGeneration;
 
@@ -3884,6 +4064,21 @@ void MainComponent::showMetronomeMenu()
             safe->engine.countInEnabled = ! safe->engine.countInEnabled.load();
             safe->refreshMetronomeStatus();
             safe->saveAllNow();
+        }
+        else if (result == uniformId)
+        {
+            safe->engine.metronomeUniform = ! safe->engine.metronomeUniform.load();
+            safe->saveAllNow();
+        }
+        else if (result == midiImportId)
+        {
+            safe->importMidiBeats();
+        }
+        else if (result == midiRevertId)
+        {
+            songcache::beats (safe->songCache).deleteFile();
+            safe->beatMethod.clear();
+            safe->startBeatAnalysis (true);
         }
         else if (result == shiftId)
         {

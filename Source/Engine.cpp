@@ -1266,6 +1266,10 @@ int Engine::prepareCountIn (double start)
 
 void Engine::startClick (bool accent, int offsetInBlock) noexcept
 {
+    // 박자 찾기가 마디 첫 박을 잘못 짚으면(변박 곡 등) 높은 클릭이 오히려 헷갈린다. 켜면 전부 낮은 클릭.
+    if (metronomeUniform.load (std::memory_order_relaxed))
+        accent = false;
+
     for (auto& voice : clickVoices)
     {
         if (voice.data == nullptr)

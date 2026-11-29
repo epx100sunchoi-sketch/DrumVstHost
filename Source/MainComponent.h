@@ -81,6 +81,7 @@ private:
 
     // ③ 원곡과 녹음
     void browseForSong();
+    void showPastSongsMenu();
     void loadSong (const juce::File&);
     void togglePlay();
     void toggleRecording();
@@ -146,6 +147,7 @@ private:
     bool showBeatMap();                          // 저장된 박자를 엔진에 넣는다. 파일이 망가졌으면 false
     void refreshMetronomeStatus();
     void showMetronomeMenu();
+    void importMidiBeats();
 
     // 곡마다 기억하는 클릭 빠르기(1·2·0.5)·시점(ms)을 바꾸고 바로 적용한다.
     struct MetronomeTweakValues
@@ -227,7 +229,7 @@ private:
     void checkForNewPlugins();
 
     // ③ 원곡과 녹음
-    juce::TextButton openSongButton, recordingsButton;
+    juce::TextButton openSongButton, pastSongsButton, recordingsButton;
     juce::Label songName, timeLabel, songStatus;
     std::unique_ptr<WaveformView> waveform;
     std::unique_ptr<IconButton> playButton, rewindButton, recordButton;
@@ -242,10 +244,12 @@ private:
     juce::Label metronomeStatus, songDrumsStatus;
     std::unique_ptr<ProcessJob> beatJob, separationJob;
     juce::File songCache;
+    juce::File forcedSongCache;   // '지난 노래'에서 원본 파일 없이 열 때, 이 곡 분석 폴더를 그대로 쓴다
     std::vector<std::function<void (bool, const juce::String&)>> copyWaiters;
     bool copyingOriginal = false, stemsPendingAfterRecording = false;
     int songGeneration = 0;   // 곡을 바꾸면 늘린다. 이전 곡 작업의 결과는 버린다.
     double beatBpm = 0.0;
+    juce::String beatMethod;   // beats.json의 method ("midi"면 MIDI에서 가져온 박자)
     double clickSpeed = 1.0;   // 지금 곡의 클릭 빠르기(곡 분석 폴더의 metronome.json)
 
     // ④ 볼륨 맞추기

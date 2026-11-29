@@ -1,24 +1,85 @@
 #include "Look.h"
+#include "BinaryData.h"
 
-const juce::String& ui::fontName()
+//==============================================================================
+namespace
 {
-    static const juce::String name = []
-    {
-        const auto installed = juce::Font::findAllTypefaceNames();
-
-        for (const char* candidate : { "Pretendard", "Noto Sans KR", "Malgun Gothic" })
-            if (installed.contains (candidate))
-                return juce::String (candidate);
-
-        return juce::String ("Malgun Gothic");
-    }();
-
-    return name;
+juce::Typeface::Ptr load (const char* data, int size)
+{
+    return juce::Typeface::createSystemTypefaceFor (data, (size_t) size);
 }
+
+juce::Typeface::Ptr bodyTypeface (bool bold)
+{
+    static const auto regular  = load (BinaryData::PretendardRegular_otf, BinaryData::PretendardRegular_otfSize);
+    static const auto semiBold = load (BinaryData::PretendardSemiBold_otf, BinaryData::PretendardSemiBold_otfSize);
+    return bold ? semiBold : regular;
+}
+
+juce::Typeface::Ptr monoTypeface (bool medium)
+{
+    static const auto regular = load (BinaryData::JetBrainsMonoRegular_ttf, BinaryData::JetBrainsMonoRegular_ttfSize);
+    static const auto med     = load (BinaryData::JetBrainsMonoMedium_ttf, BinaryData::JetBrainsMonoMedium_ttfSize);
+    return medium ? med : regular;
+}
+} // namespace
 
 juce::Font ui::font (float height, bool bold)
 {
-    return juce::Font (juce::FontOptions (fontName(), height, bold ? juce::Font::bold : juce::Font::plain));
+    return juce::Font (juce::FontOptions (bodyTypeface (bold)).withHeight (height));
+}
+
+juce::Font ui::mono (float height, bool medium)
+{
+    return juce::Font (juce::FontOptions (monoTypeface (medium)).withHeight (height));
+}
+
+void ui::setButtonIcon (juce::Button& button, const char* lucideName)
+{
+    button.getProperties().set ("icon", juce::String (lucideName));
+}
+
+//==============================================================================
+const juce::Drawable* Look::icon (const juce::String& name, juce::Colour colour)
+{
+    const auto key = name + "#" + colour.toString();
+
+    if (const auto found = icons.find (key); found != icons.end())
+        return found->second.get();
+
+    static const std::map<juce::String, std::pair<const char*, int>> table =
+    {
+        { "activity",           { BinaryData::activity_svg,           BinaryData::activity_svgSize } },
+        { "archive",            { BinaryData::archive_svg,            BinaryData::archive_svgSize } },
+        { "audio-lines",        { BinaryData::audiolines_svg,         BinaryData::audiolines_svgSize } },
+        { "drum",               { BinaryData::drum_svg,               BinaryData::drum_svgSize } },
+        { "folder-open",        { BinaryData::folderopen_svg,         BinaryData::folderopen_svgSize } },
+        { "gauge",              { BinaryData::gauge_svg,              BinaryData::gauge_svgSize } },
+        { "history",            { BinaryData::history_svg,            BinaryData::history_svgSize } },
+        { "languages",          { BinaryData::languages_svg,          BinaryData::languages_svgSize } },
+        { "layout-grid",        { BinaryData::layoutgrid_svg,         BinaryData::layoutgrid_svgSize } },
+        { "music",              { BinaryData::music_svg,              BinaryData::music_svgSize } },
+        { "settings",           { BinaryData::settings_svg,           BinaryData::settings_svgSize } },
+        { "sliders-horizontal", { BinaryData::slidershorizontal_svg,  BinaryData::slidershorizontal_svgSize } },
+        { "timer",              { BinaryData::timer_svg,              BinaryData::timer_svgSize } },
+        { "volume-2",           { BinaryData::volume2_svg,            BinaryData::volume2_svgSize } },
+    };
+
+    const auto found = table.find (name);
+
+    if (found == table.end())
+        return nullptr;
+
+    // Lucide는 선 색이 currentColor라 원하는 색으로 바꿔 읽는다
+    const auto svg = juce::String::createStringFromData (found->second.first, found->second.second)
+                         .replace ("currentColor", "#" + colour.toDisplayString (false));
+
+    std::unique_ptr<juce::Drawable> drawable;
+
+    if (const auto xml = juce::parseXML (svg))
+        drawable = juce::Drawable::createFromSVG (*xml);
+
+    return icons.emplace (key, std::move (drawable)).first->second.get();
 }
 
 //==============================================================================
@@ -33,16 +94,16 @@ Look::Look()
                                            ui::controlHi,   // highlightedFill
                                            ui::text })      // menuText
 {
-    setDefaultSansSerifTypefaceName (ui::fontName());
+    setDefaultSansSerifTypeface (bodyTypeface (false));
 
     setColour (juce::ResizableWindow::backgroundColourId, ui::bg);
 
     setColour (juce::TextButton::buttonColourId, ui::control);
-    setColour (juce::TextButton::buttonOnColourId, ui::accent);
+    setColour (juce::TextButton::buttonOnColourId, ui::accentBg);
     setColour (juce::TextButton::textColourOffId, ui::text);
-    setColour (juce::TextButton::textColourOnId, ui::onAccent);
+    setColour (juce::TextButton::textColourOnId, ui::accent);
 
-    setColour (juce::ComboBox::backgroundColourId, ui::control);
+    setColour (juce::ComboBox::backgroundColourId, ui::inset);
     setColour (juce::ComboBox::textColourId, ui::text);
     setColour (juce::ComboBox::outlineColourId, ui::outline);
     setColour (juce::ComboBox::arrowColourId, ui::textDim);
@@ -54,13 +115,13 @@ Look::Look()
 
     setColour (juce::Label::textColourId, ui::text);
 
-    setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xff2b3038));
+    setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xff23262d));
     setColour (juce::TooltipWindow::textColourId, ui::text);
     setColour (juce::TooltipWindow::outlineColourId, ui::outline);
 
     setColour (juce::ListBox::backgroundColourId, ui::track);
     setColour (juce::ListBox::outlineColourId, ui::outline);
-    setColour (juce::ScrollBar::thumbColourId, juce::Colour (0xff4a505b));
+    setColour (juce::ScrollBar::thumbColourId, juce::Colour (0xff3d434d));
 
     setColour (juce::ToggleButton::textColourId, ui::text);
     setColour (juce::ToggleButton::tickColourId, ui::accent);
@@ -71,9 +132,9 @@ Look::Look()
     setColour (juce::AlertWindow::outlineColourId, ui::outline);
 }
 
-juce::Font Look::getTextButtonFont (juce::TextButton&, int) { return ui::font (15.0f); }
-juce::Font Look::getComboBoxFont (juce::ComboBox&)          { return ui::font (15.0f); }
-juce::Font Look::getPopupMenuFont()                         { return ui::font (15.0f); }
+juce::Font Look::getTextButtonFont (juce::TextButton&, int) { return ui::font (14.5f); }
+juce::Font Look::getComboBoxFont (juce::ComboBox&)          { return ui::font (14.5f); }
+juce::Font Look::getPopupMenuFont()                         { return ui::font (14.5f); }
 
 //==============================================================================
 void Look::drawButtonBackground (juce::Graphics& g, juce::Button& button, const juce::Colour& backgroundColour,
@@ -85,18 +146,49 @@ void Look::drawButtonBackground (juce::Graphics& g, juce::Button& button, const 
     if (! button.isEnabled())
         colour = colour.withMultipliedAlpha (0.45f);
     else if (down)
-        colour = colour.brighter (0.16f);
+        colour = colour.brighter (0.12f);
     else if (highlighted)
-        colour = colour.brighter (0.08f);
+        colour = colour.brighter (0.06f);
 
     g.setColour (colour);
-    g.fillRoundedRectangle (bounds, 6.0f);
+    g.fillRoundedRectangle (bounds, 5.0f);
 
-    if (! button.getToggleState())
+    g.setColour ((button.getToggleState() ? ui::accentLine : ui::outline)
+                     .withMultipliedAlpha (button.isEnabled() ? 1.0f : 0.5f));
+    g.drawRoundedRectangle (bounds, 5.0f, 1.0f);
+}
+
+void Look::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool, bool)
+{
+    const auto font = getTextButtonFont (button, button.getHeight());
+    const auto colour = button.findColour (button.getToggleState() ? juce::TextButton::textColourOnId
+                                                                   : juce::TextButton::textColourOffId)
+                            .withMultipliedAlpha (button.isEnabled() ? 1.0f : 0.45f);
+    g.setFont (font);
+    g.setColour (colour);
+
+    const auto name = button.getProperties().getWithDefault ("icon", juce::String()).toString();
+    const auto area = button.getLocalBounds();
+
+    if (name.isEmpty())
     {
-        g.setColour (ui::outline.withMultipliedAlpha (button.isEnabled() ? 1.0f : 0.5f));
-        g.drawRoundedRectangle (bounds, 6.0f, 1.0f);
+        g.drawText (button.getButtonText(), area, juce::Justification::centred, false);
+        return;
     }
+
+    const float iconSize = 15.0f, gap = 7.0f;
+    const float textWidth = juce::GlyphArrangement::getStringWidth (font, button.getButtonText());
+    const float left = juce::jmax ((float) area.getX() + 6.0f,
+                                   (float) area.getCentreX() - (iconSize + gap + textWidth) * 0.5f);
+
+    if (const auto* drawable = icon (name, colour))
+        drawable->drawWithin (g, { left, (float) area.getCentreY() - iconSize * 0.5f, iconSize, iconSize },
+                              juce::RectanglePlacement::centred, 1.0f);
+
+    g.drawText (button.getButtonText(),
+                juce::Rectangle<float> (left + iconSize + gap, (float) area.getY(),
+                                        (float) area.getRight() - (left + iconSize + gap) - 4.0f, (float) area.getHeight()),
+                juce::Justification::centredLeft, false);
 }
 
 void Look::drawComboBox (juce::Graphics& g, int width, int height, bool, int, int, int, int, juce::ComboBox& box)
@@ -105,15 +197,15 @@ void Look::drawComboBox (juce::Graphics& g, int width, int height, bool, int, in
     const float alpha = box.isEnabled() ? 1.0f : 0.5f;
 
     g.setColour (box.findColour (juce::ComboBox::backgroundColourId).withMultipliedAlpha (alpha));
-    g.fillRoundedRectangle (bounds, 6.0f);
+    g.fillRoundedRectangle (bounds, 5.0f);
     g.setColour (ui::outline.withMultipliedAlpha (alpha));
-    g.drawRoundedRectangle (bounds, 6.0f, 1.0f);
+    g.drawRoundedRectangle (bounds, 5.0f, 1.0f);
 
     const float cx = (float) width - 18.0f, cy = (float) height * 0.5f;
     juce::Path arrow;
-    arrow.startNewSubPath (cx - 5.0f, cy - 2.5f);
-    arrow.lineTo (cx, cy + 2.5f);
-    arrow.lineTo (cx + 5.0f, cy - 2.5f);
+    arrow.startNewSubPath (cx - 4.5f, cy - 2.2f);
+    arrow.lineTo (cx, cy + 2.6f);
+    arrow.lineTo (cx + 4.5f, cy - 2.2f);
 
     g.setColour (ui::textDim.withMultipliedAlpha (alpha));
     g.strokePath (arrow, juce::PathStrokeType (1.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
@@ -139,10 +231,10 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int hei
     }
 
     const float cy = (float) y + (float) height * 0.5f;
-    const juce::Rectangle<float> track ((float) x, cy - 3.0f, (float) width, 6.0f);
+    const juce::Rectangle<float> track ((float) x, cy - 2.5f, (float) width, 5.0f);
 
     g.setColour (ui::track);
-    g.fillRoundedRectangle (track, 3.0f);
+    g.fillRoundedRectangle (track, 2.5f);
 
     const bool bipolar = (bool) slider.getProperties().getWithDefault ("bipolar", false);
 
@@ -159,21 +251,21 @@ void Look::drawLinearSlider (juce::Graphics& g, int x, int y, int width, int hei
         }
 
         g.setColour (ui::textDim);
-        g.fillRect (zeroX - 1.0f, cy - 9.0f, 2.0f, 18.0f);
+        g.fillRect (zeroX - 1.0f, cy - 8.0f, 2.0f, 16.0f);
     }
     else if (sliderPos > track.getX() + 1.0f)
     {
         g.setColour (slider.isEnabled() ? ui::accent : ui::textDim);
-        g.fillRoundedRectangle (track.withRight (sliderPos), 3.0f);
+        g.fillRoundedRectangle (track.withRight (sliderPos), 2.5f);
     }
 
-    juce::Rectangle<float> thumb (0.0f, 0.0f, 16.0f, 26.0f);
+    juce::Rectangle<float> thumb (0.0f, 0.0f, 14.0f, 24.0f);
     thumb.setCentre (sliderPos, cy);
 
     g.setColour (slider.isMouseOverOrDragging() ? juce::Colours::white : ui::text);
     g.fillRoundedRectangle (thumb, 4.0f);
     g.setColour (ui::bg.withAlpha (0.55f));
-    g.fillRect (sliderPos - 0.75f, cy - 6.0f, 1.5f, 12.0f);
+    g.fillRect (sliderPos - 0.75f, cy - 5.0f, 1.5f, 10.0f);
 }
 
 void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int height,
@@ -183,7 +275,7 @@ void Look::drawRotarySlider (juce::Graphics& g, int x, int y, int width, int hei
     const auto centre = bounds.getCentre();
     const float radius = juce::jmin (bounds.getWidth(), bounds.getHeight()) * 0.5f - 1.5f;
     const float angle = startAngle + pos * (endAngle - startAngle);
-    const juce::PathStrokeType stroke (3.0f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
+    const juce::PathStrokeType stroke (2.6f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded);
 
     juce::Path arc;
     arc.addCentredArc (centre.x, centre.y, radius, radius, 0.0f, startAngle, endAngle, true);

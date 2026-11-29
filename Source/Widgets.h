@@ -58,15 +58,15 @@ public:
             fill = fill.brighter (0.08f);
 
         g.setColour (fill);
-        g.fillRoundedRectangle (bounds, 6.0f);
+        g.fillRoundedRectangle (bounds, 5.0f);
 
         if (! strong)
         {
             g.setColour (ui::outline.withMultipliedAlpha (isEnabled() ? 1.0f : 0.5f));
-            g.drawRoundedRectangle (bounds, 6.0f, 1.0f);
+            g.drawRoundedRectangle (bounds, 5.0f, 1.0f);
         }
 
-        const auto font = ui::font (15.0f);
+        const auto font = ui::font (14.5f);
         const float textWidth = juce::GlyphArrangement::getStringWidth (font, text);
         const float iconWidth = 12.0f, gap = 8.0f;
         const float left = bounds.getCentreX() - (iconWidth + gap + textWidth) * 0.5f;

@@ -705,3 +705,146 @@ void ProcessJob::run()
                 job->onFinished (ok, tail);
     });
 }
+
+//==============================================================================
+bool beatsFromMidiFile (const juce::File& midiFile, const juce::File& beatsJsonOut, juce::String& error)
+{
+    juce::FileInputStream in (midiFile);
+    juce::MidiFile midi;
+
+    if (! in.openedOk() || ! midi.readFrom (in))
+    {
+        error = K ("MIDI 파일을 읽지 못했습니다.");
+        return false;
+    }
+
+    const short format = midi.getTimeFormat();
+
+    if (format <= 0)   // SMPTE 시간 형식에는 템포맵이 없다
+    {
+        error = K ("이 MIDI는 SMPTE 시간 형식이라 쓸 수 없습니다.");
+        return false;
+    }
+
+    const double ticksPerQuarter = format;
+
+    struct Sig { double tick; int numerator, denominator; };
+    std::vector<std::pair<double, double>> tempos;   // (틱, 4분음표 하나의 초)
+    std::vector<Sig> sigs;
+    double lastTick = 0.0;
+
+    for (int i = 0; i < midi.getNumTracks(); ++i)
+    {
+        const auto& track = *midi.getTrack (i);
+        lastTick = juce::jmax (lastTick, track.getEndTime());
+
+        for (const auto* holder : track)
+        {
+            const auto& m = holder->message;
+
+            if (m.isTempoMetaEvent())
+            {
+                tempos.push_back ({ m.getTimeStamp(), m.getTempoSecondsPerQuarterNote() });
+            }
+            else if (m.isTimeSignatureMetaEvent())
+            {
+                int n = 4, d = 4;
+                m.getTimeSignatureInfo (n, d);
+
+                if (n > 0 && d > 0)
+                    sigs.push_back ({ m.getTimeStamp(), n, d });
+            }
+        }
+    }
+
+    if (lastTick <= 0.0)
+    {
+        error = K ("MIDI 파일이 비어 있습니다.");
+        return false;
+    }
+
+    std::sort (tempos.begin(), tempos.end());
+    std::sort (sigs.begin(), sigs.end(), [] (const Sig& a, const Sig& b) { return a.tick < b.tick; });
+
+    if (tempos.empty() || tempos.front().first > 0.0)
+        tempos.insert (tempos.begin(), { 0.0, 0.5 });   // 지정이 없으면 120 BPM
+
+    if (sigs.empty() || sigs.front().tick > 0.0)
+        sigs.insert (sigs.begin(), { 0.0, 4, 4 });
+
+    // 틱 → 초: 템포 구간을 차례로 쌓는다
+    const auto secondsAt = [&tempos, ticksPerQuarter] (double tick)
+    {
+        double seconds = 0.0;
+
+        for (size_t i = 0; i < tempos.size(); ++i)
+        {
+            const double from = tempos[i].first;
+
+            if (tick <= from)
+                break;
+
+            const double to = i + 1 < tempos.size() ? juce::jmin (tempos[i + 1].first, tick) : tick;
+            seconds += (to - from) / ticksPerQuarter * tempos[i].second;
+
+            if (to >= tick)
+                break;
+        }
+
+        return seconds;
+    };
+
+    juce::Array<juce::var> beats, downbeats;
+    std::vector<double> intervals;
+    double previous = -1.0;
+
+    for (size_t s = 0; s < sigs.size(); ++s)
+    {
+        const double end = s + 1 < sigs.size() ? sigs[s + 1].tick : lastTick;
+        const double beatTicks = ticksPerQuarter * 4.0 / sigs[s].denominator;
+
+        for (int index = 0; beats.size() <= 100000; ++index)
+        {
+            const double tick = sigs[s].tick + index * beatTicks;
+
+            if (tick >= end - beatTicks * 0.5)
+                break;
+
+            const double t = secondsAt (tick);
+            beats.add (t);
+
+            if (index % sigs[s].numerator == 0)
+                downbeats.add (t);
+
+            if (previous >= 0.0)
+                intervals.push_back (t - previous);
+
+            previous = t;
+        }
+    }
+
+    if (beats.size() < 4 || intervals.empty())
+    {
+        error = K ("MIDI에서 박자를 만들지 못했습니다(너무 짧습니다).");
+        return false;
+    }
+
+    std::sort (intervals.begin(), intervals.end());
+    const double median = intervals[intervals.size() / 2];
+
+    auto* object = new juce::DynamicObject();
+    object->setProperty ("bpm", median > 0.0 ? 60.0 / median : 0.0);
+    object->setProperty ("method", "midi");
+    object->setProperty ("beats", beats);
+    object->setProperty ("downbeats", downbeats);
+
+    beatsJsonOut.getParentDirectory().createDirectory();
+
+    if (! beatsJsonOut.replaceWithText (juce::JSON::toString (juce::var (object))))
+    {
+        error = K ("박자 파일을 쓰지 못했습니다.");
+        return false;
+    }
+
+    return true;
+}

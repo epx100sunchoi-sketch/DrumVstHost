@@ -35,6 +35,11 @@ juce::File findAnalysisPython (const juce::String& configuredPath);
 // 분석용 스크립트 폴더(<앱 폴더>\tools).
 juce::File toolsFolder();
 
+// 레딧 피드백: 변박·박자 변경이 잦은 곡은 박자 찾기가 마디 첫 박을 놓친다. 곡을 만든 DAW에서 내보낸
+// MIDI에는 정확한 템포맵·박자표가 있으므로 그걸로 박자(beats.json과 같은 형식)를 만든다.
+// MIDI와 원곡(믹스다운)이 같은 위치에서 시작해야 시각이 맞는다. 박 하나 = 박자표 분모 음표(7/8이면 8분음표).
+bool beatsFromMidiFile (const juce::File& midiFile, const juce::File& beatsJsonOut, juce::String& error);
+
 // 원곡을 해독해 44.1kHz 32비트 WAV로 쓴다(이미 있으면 그대로 둔다).
 bool writeAnalysisCopy (const juce::File& song, const juce::File& destination, juce::String& error);
 

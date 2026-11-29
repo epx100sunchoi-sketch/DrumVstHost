@@ -217,7 +217,6 @@ VST3 플러그인이 들어 있는 폴더 고르기	Choose a folder containing V
  (절반)	 (half)
 , 클릭\s	, click\s
 , 4박 세고 시작	, 4-beat count-in
-원곡에서 찾은 박자입니다. 눌러서 클릭 빠르기(2배·절반), 클릭 시점(반 박·1/4박·5ms씩 앞당기기·늦추기), '재생 전에 4박 세기', 높은 클릭(마디 첫 박) 위치를 고칩니다. 곡마다 따로 기억합니다.	The beat found in the song. Click to change the click speed (double or half), the click timing (earlier or later by half a beat, a quarter beat or 5 ms), the '4-beat count-in before playing', or the position of the high click (first beat of the bar). Remembered per song.
 재생 전에 4박 세기	4-beat count-in before playing
 높은 클릭(마디 첫 박)을 한 박 뒤로 옮기기	Move the high click (first beat of the bar) one beat later
 클릭 빠르기	Click speed
@@ -495,3 +494,24 @@ MIDI 파일을 읽을 수 없습니다:\s	Cannot read the MIDI file:\s
 조금	a few
 보통	some
 많이	many
+지난 노래	Past songs
+전에 열었던 노래 목록입니다. 찾아 둔 박자와 드럼 뺀 소리를 기다림 없이 그대로 다시 쓰고, 지우기도 여기서 합니다.	Songs you opened before. Reuses the beats and drum-removed audio instantly, no waiting, and you can delete them here too.
+아직 없습니다. 노래를 열고 메트로놈이나 '원곡 드럼'을 쓰면 여기에 모입니다.	Nothing yet. Open a song and use the metronome or Song drums, and it will appear here.
+열기	Open
+분석 지우기 (	Delete analysis (
+  [드럼 뺌]	  [drums removed]
+분석 지우기	Delete analysis
+\n\n이 노래의 박자·드럼 분리 결과를 지웁니다. 다시 쓰려면 분석을 새로 해야 합니다.	
+
+Deletes this song's beat and drum-separation results. Using them again will need a fresh analysis.
+원곡에서 찾은 박자입니다. 눌러서 클릭 빠르기(2배·절반), 클릭 시점(반 박·1/4박·5ms씩 앞당기기·늦추기), '재생 전에 4박 세기', 높은 클릭(마디 첫 박) 위치를 고치거나 모든 클릭을 같은 소리로 바꿉니다. 곡마다 따로 기억합니다.	Beats found in the song. Click to change click speed (double/half), click timing (half beat, quarter beat or 5ms steps), 'count 4 beats before playing', move the high click (bar downbeat), or make every click the same sound. Remembered per song.
+모든 클릭을 같은 소리로 (변박 곡에서 마디 첫 박이 틀릴 때)	All clicks the same sound (for when the downbeat is wrong, e.g. odd meters)
+박자를 가져올 MIDI 파일 고르기 (원곡과 같은 위치에서 시작해야 맞습니다)	Choose a MIDI file for the beats (it must start at the same position as the song)
+박자 바꾸기	Beat source
+DAW에서 내보낸 MIDI 파일의 박자 쓰기 (변박 곡에 정확)	Use beats from a MIDI file exported by your DAW (exact for odd meters)
+원곡에서 찾은 박자로 되돌리기	Back to beats found in the song
+MIDI 파일을 읽지 못했습니다.	Could not read the MIDI file.
+이 MIDI는 SMPTE 시간 형식이라 쓸 수 없습니다.	This MIDI uses SMPTE time format, so it cannot be used.
+MIDI 파일이 비어 있습니다.	The MIDI file is empty.
+MIDI에서 박자를 만들지 못했습니다(너무 짧습니다).	Could not build beats from the MIDI (too short).
+박자 파일을 쓰지 못했습니다.	Could not write the beats file.

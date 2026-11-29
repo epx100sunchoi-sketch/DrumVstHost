@@ -706,6 +706,50 @@ private:
         }
 
         {
+            // MIDI 박자 가져오기: 7/8 박자표와 템포 변화가 있어도 박(8분음표)과 마디 첫 박이 정확히 나와야 한다
+            juce::MidiFile midi;
+            juce::MidiMessageSequence track;
+            track.addEvent (juce::MidiMessage::timeSignatureMetaEvent (7, 8), 0.0);
+            track.addEvent (juce::MidiMessage::tempoMetaEvent (500000), 0.0);            // 120 BPM
+            track.addEvent (juce::MidiMessage::tempoMetaEvent (400000), 3360.0);         // 두 마디째부터 150 BPM
+            track.addEvent (juce::MidiMessage::noteOn (1, 60, (juce::uint8) 100), 0.0);
+            track.addEvent (juce::MidiMessage::noteOff (1, 60), 4.0 * 3360.0);           // 7/8 네 마디 = 13440틱
+            midi.setTicksPerQuarterNote (960);
+            midi.addTrack (track);
+
+            const auto file = report.getSiblingFile ("selftest-beats.mid");
+            file.deleteFile();
+
+            {
+                juce::FileOutputStream out (file);
+                midi.writeTo (out);
+            }
+
+            const auto json = report.getSiblingFile ("selftest-beats-midi.json");
+            juce::String err;
+            const bool ok = beatsFromMidiFile (file, json, err);
+
+            BeatMap map;
+            const bool loaded = ok && map.loadJson (json);
+            int downs = 0;
+
+            for (const auto d : map.downbeat)
+                downs += d;
+
+            const double step = map.beats.size() > 1 ? map.beats[1] - map.beats[0] : 0.0;
+
+            log ("midi beats import: " + juce::String (ok && loaded ? "ok" : "FAILED " + err)
+                 + ", beats " + juce::String ((int) map.beats.size()) + " downbeats " + juce::String (downs)
+                 + " first step " + juce::String (step, 3) + " s"
+                 + (loaded && (int) map.beats.size() >= 27 && (int) map.beats.size() <= 28 && downs == 4
+                        && std::abs (step - 0.25) < 0.001
+                        ? "  [as expected]" : "  [UNEXPECTED: want ~28 eighth-note beats, 4 downbeats, 0.25s step]"));
+
+            file.deleteFile();
+            json.deleteFile();
+        }
+
+        {
             // 고스트 노트 넣기(보통): 세게 친 스네어 앞뒤 빈 16분 자리는 반드시 채워지고(+가끔 추가 자리), 기존 음은 그대로여야 한다
             takemidi::Rebuilt g;
             const bool ok = takemidi::addGhosts (TakeFiles::rawMidiIn (folder), info, 1, g, e);

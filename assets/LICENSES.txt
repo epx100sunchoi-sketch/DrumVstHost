@@ -1,0 +1,29 @@
+Third-party assets bundled into DrumVstHost.exe
+================================================
+
+Fonts (SIL Open Font License 1.1)
+---------------------------------
+- Pretendard — Copyright (c) 2021 Kil Hyung-jin, with Reserved Font Name "Pretendard"
+  https://github.com/orioncactus/pretendard
+- JetBrains Mono — Copyright 2020 The JetBrains Mono Project Authors
+  https://github.com/JetBrains/JetBrainsMono
+
+Both fonts are licensed under the SIL Open Font License, Version 1.1.
+The full license text is available at: https://openfontlicense.org
+These fonts are embedded in the application binary and are not sold separately.
+
+Icons (ISC License)
+-------------------
+- Lucide — Copyright (c) Lucide Contributors
+  https://lucide.dev
+
+ISC License: Permission to use, copy, modify, and/or distribute this software for
+any purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY AND
+FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.

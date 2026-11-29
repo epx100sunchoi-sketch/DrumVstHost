@@ -10,7 +10,7 @@ os.makedirs(out_dir, exist_ok=True)
 name = 'DrumVstHost-%s-win64' % version
 path = os.path.join(out_dir, name + '.zip')
 
-files = ['DrumVstHost.exe', 'README.md', 'LICENSE',
+files = ['DrumVstHost.exe', 'README.md', 'LICENSE', 'assets/LICENSES.txt',
          'tools/beats.py', 'tools/gridfit.py', 'tools/separate.py']
 for folder in ('bfd', 'ad2'):
     files += ['tools/%s/%s' % (folder, f) for f in sorted(os.listdir(os.path.join(ROOT, 'tools', folder)))]

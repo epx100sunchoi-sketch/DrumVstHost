@@ -278,6 +278,7 @@ public:
     static constexpr float maxMetronomeVolume = 1.5f;              // 화면의 150. 100(예전 최대)보다 약 7dB 크다
     std::atomic<float> metronomeVolume { 0.7f };                   // 0..maxMetronomeVolume (화면의 0~150)
     std::atomic<float> metronomeOffsetMs { 0.0f };                 // + 이면 클릭을 늦게
+    std::atomic<bool> metronomeUniform { false };                  // 모든 클릭을 같은 소리로(마디 첫 박 강조 없음)
     std::atomic<bool> countInEnabled { true };                     // 메트로놈을 켜고 재생하면 4박을 먼저 센다
 
     //============================================================================== 녹음
