@@ -25,6 +25,92 @@ inline void styleLabel (juce::Label& label, float size, juce::Colour colour)
 }
 
 //==============================================================================
+// 노브 하나 + 이름 + 현재 값. 가운데 값(0)이면 효과가 없다.
+class ToneKnob final : public juce::Component
+{
+public:
+    ToneKnob (const juce::String& nameToUse, bool isBipolar, std::atomic<float>& targetToUse, const juce::String& tooltip)
+        : name (nameToUse), bipolar (isBipolar), target (targetToUse)
+    {
+        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
+        slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
+        slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
+        slider.setMouseClickGrabsKeyboardFocus (false);
+        slider.setWantsKeyboardFocus (false);
+
+        if (bipolar)
+        {
+            slider.setRange (-12.0, 12.0, 0.5);
+            slider.getProperties().set ("bipolar", true);
+        }
+        else
+        {
+            slider.setRange (0.0, 100.0, 1.0);
+        }
+
+        slider.setDoubleClickReturnValue (true, 0.0);
+        slider.setTooltip (tooltip + K (" 더블클릭하면 0으로 돌아갑니다."));
+        refresh();
+
+        slider.onValueChange = [this]
+        {
+            target = (float) (bipolar ? slider.getValue() : slider.getValue() / 100.0);
+            repaint();
+
+            if (onChange != nullptr)
+                onChange();
+        };
+
+        addAndMakeVisible (slider);
+    }
+
+    std::function<void()> onChange;
+
+    void refresh()
+    {
+        slider.setValue (bipolar ? (double) target.load() : std::round ((double) target.load() * 100.0), juce::dontSendNotification);
+        repaint();
+    }
+
+    // 프리셋을 고르면 그 값이 더블클릭의 기본값이 된다('원래대로'를 누르면 다시 0)
+    void makeCurrentValueDefault()
+    {
+        slider.setDoubleClickReturnValue (true, slider.getValue());
+    }
+
+    void resized() override
+    {
+        slider.setBounds (0, 0, getHeight(), getHeight());
+    }
+
+    void paint (juce::Graphics& g) override
+    {
+        const int textX = getHeight() + 8;
+        const int centre = getHeight() / 2;
+        const double value = slider.getValue();
+
+        g.setFont (ui::font (15.0f));
+        g.setColour (ui::text);
+        g.drawText (name, textX, centre - 20, getWidth() - textX, 20, juce::Justification::centredLeft);
+
+        juce::String valueText ("0");
+
+        if (value != 0.0)
+            valueText = bipolar ? (value > 0.0 ? "+" : "") + juce::String (value, 1) : juce::String (juce::roundToInt (value));
+
+        g.setFont (ui::font (13.5f));
+        g.setColour (value != 0.0 ? ui::accent : ui::textDim);
+        g.drawText (valueText, textX, centre + 1, getWidth() - textX, 18, juce::Justification::centredLeft);
+    }
+
+private:
+    juce::String name;
+    bool bipolar;
+    std::atomic<float>& target;
+    juce::Slider slider;
+};
+
+//==============================================================================
 // 아이콘 + 글자 버튼 (재생, 처음으로, 녹음).
 class IconButton final : public juce::Button
 {

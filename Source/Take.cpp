@@ -110,6 +110,12 @@ bool TakeInfo::load (const juce::File& folder)
         editDrum  = (float) edit->getDoubleAttribute ("drum", drumVolume);
         editSong  = (float) edit->getDoubleAttribute ("song", songVolume);
         editSongDrums = (float) juce::jlimit (0.0, 1.0, edit->getDoubleAttribute ("songDrums", 1.0));
+        editToneLow    = (float) edit->getDoubleAttribute ("toneLow", 0.0);
+        editToneMid    = (float) edit->getDoubleAttribute ("toneMid", 0.0);
+        editToneHigh   = (float) edit->getDoubleAttribute ("toneHigh", 0.0);
+        editToneDrive  = (float) edit->getDoubleAttribute ("toneDrive", 0.0);
+        editToneComp   = (float) edit->getDoubleAttribute ("toneComp", 0.0);
+        editToneReverb = (float) edit->getDoubleAttribute ("toneReverb", 0.0);
         offsetMs  = edit->getIntAttribute ("offsetMs", 0);
         trimStart = readInt64 (*edit, "trimStart", 0);
         trimEnd   = readInt64 (*edit, "trimEnd", 0);
@@ -146,6 +152,12 @@ bool TakeInfo::save (const juce::File& folder) const
         edit->setAttribute ("drum", (double) editDrum);
         edit->setAttribute ("song", (double) editSong);
         edit->setAttribute ("songDrums", (double) editSongDrums);
+        edit->setAttribute ("toneLow", (double) editToneLow);
+        edit->setAttribute ("toneMid", (double) editToneMid);
+        edit->setAttribute ("toneHigh", (double) editToneHigh);
+        edit->setAttribute ("toneDrive", (double) editToneDrive);
+        edit->setAttribute ("toneComp", (double) editToneComp);
+        edit->setAttribute ("toneReverb", (double) editToneReverb);
         edit->setAttribute ("offsetMs", offsetMs);
         edit->setAttribute ("trimStart", juce::String (trimStart));
         edit->setAttribute ("trimEnd", juce::String (trimEnd));
@@ -194,6 +206,44 @@ juce::Array<juce::File> findRecentTakes (const juce::File& recordFolder, int max
         takes.removeRange (maxCount, takes.size() - maxCount);
 
     return takes;
+}
+
+//==============================================================================
+void MixTone::prepare (double sampleRate)
+{
+    rate = sampleRate;
+    eq.prepare (sampleRate);
+    sat.prepare (sampleRate);
+    compressor.prepare (sampleRate);
+    reverb.prepare (sampleRate);
+    reverbOn = false;
+}
+
+void MixTone::process (float* left, float* right, int numSamples,
+                       float low, float mid, float high, float drive, float comp, float reverbAmount) noexcept
+{
+    eq.setGains (low, mid, high);
+    eq.process (left, right, numSamples);
+
+    sat.setAmount (drive);
+    sat.process (left, right, numSamples);
+
+    compressor.setAmount (comp);
+    compressor.process (left, right, numSamples);
+
+    if (reverbAmount > 0.001f)
+    {
+        if (! reverbOn)
+            reverb.clear();
+
+        reverbOn = true;
+        reverb.setAmount (reverbAmount);
+        reverb.process (left, right, numSamples);
+    }
+    else
+    {
+        reverbOn = false;
+    }
 }
 
 //==============================================================================
@@ -255,6 +305,15 @@ std::shared_ptr<TakePlayer> TakePlayer::load (const juce::File& folder, juce::St
     take->songPeaks = computePeaks (take->song, take->length);
     take->trimStart = 0;
     take->trimEnd = take->length;
+
+    // 드럼 소리 다듬기: 저장해 둔 값으로 시작한다
+    take->toneScratch.setSize (2, 16384);
+    take->toneLow = take->info.editToneLow;
+    take->toneMid = take->info.editToneMid;
+    take->toneHigh = take->info.editToneHigh;
+    take->toneDrive = take->info.editToneDrive;
+    take->toneComp = take->info.editToneComp;
+    take->toneReverb = take->info.editToneReverb;
     return take;
 }
 
@@ -286,6 +345,29 @@ float TakePlayer::songDrumGainFor (float songGainValue) const noexcept
     // 원곡.wav에는 원곡 드럼이 이미 다 들어 있다. 남길 만큼(amount)만 남기도록 나머지를 뺀다.
     const float amount = juce::jlimit (0.0f, 1.0f, songDrumAmount.load (std::memory_order_relaxed));
     return songGainValue * (amount - 1.0f);
+}
+
+bool TakePlayer::toneIsNeutral() const noexcept
+{
+    return toneLow.load() == 0.0f && toneMid.load() == 0.0f && toneHigh.load() == 0.0f
+        && toneDrive.load() == 0.0f && toneComp.load() == 0.0f && toneReverb.load() == 0.0f;
+}
+
+void TakePlayer::toneInto (float* left, float* right, float* scratchL, float* scratchR, int numSamples, double outputRate) noexcept
+{
+    if (toneRate != outputRate)
+    {
+        previewTone.prepare (outputRate);
+        toneRate = outputRate;
+    }
+
+    previewTone.process (scratchL, scratchR, numSamples,
+                         toneLow.load (std::memory_order_relaxed), toneMid.load (std::memory_order_relaxed),
+                         toneHigh.load (std::memory_order_relaxed), toneDrive.load (std::memory_order_relaxed),
+                         toneComp.load (std::memory_order_relaxed), toneReverb.load (std::memory_order_relaxed));
+
+    juce::FloatVectorOperations::add (left, scratchL, numSamples);
+    juce::FloatVectorOperations::add (right, scratchR, numSamples);
 }
 
 void TakePlayer::seek (juce::int64 samplePosition) noexcept
@@ -326,6 +408,7 @@ void TakePlayer::renderAdding (float* left, float* right, int numSamples, double
 
     // songDrumsReady는 한 번 true가 되면 바뀌지 않고, 그 뒤로 songDrums도 바뀌지 않는다.
     const bool withSongDrums = hasSongDrums();
+    const bool toned = ! toneIsNeutral() && toneScratch.getNumSamples() >= numSamples;
 
     const auto end = juce::jmin (length, trimEnd.load());
 
@@ -349,15 +432,40 @@ void TakePlayer::renderAdding (float* left, float* right, int numSamples, double
         const juce::int64 songDrumLength = subtract ? songDrums.getNumSamples() : 0;
 
         double source = (double) pos + readFraction;
+        float* scratchL = nullptr;
+        float* scratchR = nullptr;
+
+        if (toned)
+        {
+            scratchL = toneScratch.getWritePointer (0);
+            scratchR = toneScratch.getWritePointer (1);
+            juce::FloatVectorOperations::clear (scratchL, numSamples);
+            juce::FloatVectorOperations::clear (scratchR, numSamples);
+        }
+
+        int made = 0;
 
         for (int i = 0; i < numSamples && source < (double) end; ++i, source += step)
         {
             const float gs = currentSongGain + songStep * (float) i;
             const float gd = currentDrumGain + drumStep * (float) i;
             const double d = source - (double) offset;
+            const float dl = readAt (drumL, drumLength, d) * gd;
+            const float dr = readAt (drumR, drumLength, d) * gd;
 
-            left[i]  += readAt (songL, songLength, source) * gs + readAt (drumL, drumLength, d) * gd;
-            right[i] += readAt (songR, songLength, source) * gs + readAt (drumR, drumLength, d) * gd;
+            left[i]  += readAt (songL, songLength, source) * gs;
+            right[i] += readAt (songR, songLength, source) * gs;
+
+            if (toned)
+            {
+                scratchL[i] = dl;
+                scratchR[i] = dr;
+            }
+            else
+            {
+                left[i] += dl;
+                right[i] += dr;
+            }
 
             if (subtract)
             {
@@ -365,7 +473,12 @@ void TakePlayer::renderAdding (float* left, float* right, int numSamples, double
                 left[i]  += readAt (songDrumL, songDrumLength, source) * gsd;
                 right[i] += readAt (songDrumR, songDrumLength, source) * gsd;
             }
+
+            made = i + 1;
         }
+
+        if (toned && made > 0)
+            toneInto (left, right, scratchL, scratchR, made, outputRate);
 
         currentDrumGain = targetDrum;
         currentSongGain = targetSong;
@@ -394,7 +507,20 @@ void TakePlayer::renderAdding (float* left, float* right, int numSamples, double
     {
         const int offset = offsetSamples.load (std::memory_order_relaxed);
         addSource (song, pos, count, left, right, currentSongGain, targetSong);
-        addSource (drum, pos - offset, count, left, right, currentDrumGain, targetDrum);
+
+        if (toned)
+        {
+            float* scratchL = toneScratch.getWritePointer (0);
+            float* scratchR = toneScratch.getWritePointer (1);
+            juce::FloatVectorOperations::clear (scratchL, count);
+            juce::FloatVectorOperations::clear (scratchR, count);
+            addSource (drum, pos - offset, count, scratchL, scratchR, currentDrumGain, targetDrum);
+            toneInto (left, right, scratchL, scratchR, count, outputRate);
+        }
+        else
+        {
+            addSource (drum, pos - offset, count, left, right, currentDrumGain, targetDrum);
+        }
 
         if (withSongDrums)
             addSource (songDrums, pos, count, left, right, currentSongDrumGain, targetSongDrum);
@@ -471,6 +597,19 @@ bool TakePlayer::exportMix (const juce::File& destination, ExportFormat format, 
     constexpr int blockSize = 8192;
     juce::AudioBuffer<float> block (2, blockSize);
 
+    // 드럼 소리 다듬기: 미리 듣던 그대로 완성본에도 건다
+    const float tLow = toneLow.load(), tMid = toneMid.load(), tHigh = toneHigh.load();
+    const float tDrive = toneDrive.load(), tComp = toneComp.load(), tReverb = toneReverb.load();
+    const bool toned = ! toneIsNeutral();
+    MixTone tone;
+    juce::AudioBuffer<float> toneBlock;
+
+    if (toned)
+    {
+        tone.prepare (rate);
+        toneBlock.setSize (2, blockSize);
+    }
+
     for (juce::int64 done = 0; done < total; done += blockSize)
     {
         const int n = (int) juce::jmin<juce::int64> (blockSize, total - done);
@@ -479,7 +618,22 @@ bool TakePlayer::exportMix (const juce::File& destination, ExportFormat format, 
         float* right = block.getWritePointer (1);
 
         addSource (song, start + done, n, left, right, songG, songG);
-        addSource (drum, start + done - offset, n, left, right, drumG, drumG);
+
+        if (toned)
+        {
+            float* scratchL = toneBlock.getWritePointer (0);
+            float* scratchR = toneBlock.getWritePointer (1);
+            juce::FloatVectorOperations::clear (scratchL, n);
+            juce::FloatVectorOperations::clear (scratchR, n);
+            addSource (drum, start + done - offset, n, scratchL, scratchR, drumG, drumG);
+            tone.process (scratchL, scratchR, n, tLow, tMid, tHigh, tDrive, tComp, tReverb);
+            juce::FloatVectorOperations::add (left, scratchL, n);
+            juce::FloatVectorOperations::add (right, scratchR, n);
+        }
+        else
+        {
+            addSource (drum, start + done - offset, n, left, right, drumG, drumG);
+        }
 
         if (hasSongDrums())
             addSource (songDrums, start + done, n, left, right, songDrumG, songDrumG);

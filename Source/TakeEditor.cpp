@@ -420,6 +420,98 @@ private:
     bool hover = false, dragging = false;
 };
 
+//==============================================================================
+// '드럼 소리 다듬기' 풍선: 드럼 스템에만 거는 노브 여섯 + 프리셋. 값은 TakePlayer가 바로 읽는다.
+class DrumTonePanel final : public juce::Component
+{
+public:
+    explicit DrumTonePanel (std::shared_ptr<TakePlayer> takeToUse) : take (std::move (takeToUse))
+    {
+        knobs.add (new ToneKnob (K ("저음"), true, take->toneLow, K ("킥과 베이스처럼 낮은 소리를 키우거나 줄입니다.")));
+        knobs.add (new ToneKnob (K ("중음"), true, take->toneMid, K ("스네어와 목소리가 있는 가운데 소리를 키우거나 줄입니다.")));
+        knobs.add (new ToneKnob (K ("고음"), true, take->toneHigh, K ("심벌과 하이햇처럼 높고 밝은 소리를 키우거나 줄입니다.")));
+        knobs.add (new ToneKnob (K ("드라이브"), false, take->toneDrive,
+                                 K ("소리 꼭대기를 따뜻하게 눌러 배음을 더합니다. 아날로그 장비를 거친 듯 도톰해집니다.")));
+        knobs.add (new ToneKnob (K ("컴프레서"), false, take->toneComp,
+                                 K ("병렬 컴프레션: 세게 친 것과 약하게 친 것의 차이를 줄이고 몸통을 두껍게 합니다. 칠 때의 또렷함은 살립니다.")));
+        knobs.add (new ToneKnob (K ("리버브"), false, take->toneReverb, K ("방 울림을 더해 전자드럼 모듈 소리의 건조함을 줄입니다.")));
+
+        for (auto* knob : knobs)
+            addAndMakeVisible (knob);
+
+        presetButton.setButtonText (K ("프리셋"));
+        styleButton (presetButton, K ("어울리는 노브 조합을 한 번에 고릅니다. 고른 뒤에 마음대로 더 다듬어도 됩니다."));
+        presetButton.onClick = [this] { showPresets(); };
+        addAndMakeVisible (presetButton);
+
+        resetButton.setButtonText (K ("원래대로"));
+        styleButton (resetButton, K ("노브를 모두 0으로 되돌립니다."));
+        resetButton.onClick = [this] { apply (0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f); };
+        addAndMakeVisible (resetButton);
+
+        setSize (496, 58 * 2 + 12 + 30 + 24);
+    }
+
+    void resized() override
+    {
+        auto area = getLocalBounds().reduced (12);
+        auto row1 = area.removeFromTop (58);
+        auto row2 = area.removeFromTop (58);
+        area.removeFromTop (12);
+        auto buttons = area.removeFromTop (30);
+
+        for (int i = 0; i < knobs.size(); ++i)
+            knobs[i]->setBounds ((i < 3 ? row1 : row2).removeFromLeft (157));
+
+        presetButton.setBounds (buttons.removeFromLeft (100));
+        buttons.removeFromLeft (10);
+        resetButton.setBounds (buttons.removeFromLeft (100));
+    }
+
+private:
+    void apply (float low, float mid, float high, float drive, float comp, float reverb)
+    {
+        take->toneLow = low;
+        take->toneMid = mid;
+        take->toneHigh = high;
+        take->toneDrive = drive;
+        take->toneComp = comp;
+        take->toneReverb = reverb;
+
+        for (auto* knob : knobs)
+        {
+            knob->refresh();
+            knob->makeCurrentValueDefault();   // 더블클릭하면 프리셋 값으로 돌아간다
+        }
+    }
+
+    void showPresets()
+    {
+        juce::PopupMenu menu;
+        menu.addItem (1, K ("펀치: 또렷하고 단단하게"));
+        menu.addItem (2, K ("두껍게: 묵직한 몸통"));
+        menu.addItem (3, K ("밝게: 심벌이 반짝이게"));
+        menu.addItem (4, K ("공간감: 방에서 친 것처럼"));
+
+        juce::Component::SafePointer<DrumTonePanel> safe (this);
+
+        menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton), [safe] (int result)
+        {
+            if (safe == nullptr)
+                return;
+
+            if (result == 1)      safe->apply (1.5f, -0.5f, 1.0f, 0.1f, 0.5f, 0.04f);
+            else if (result == 2) safe->apply (3.5f, -2.0f, 1.0f, 0.25f, 0.35f, 0.05f);
+            else if (result == 3) safe->apply (0.0f, -1.5f, 4.0f, 0.1f, 0.25f, 0.08f);
+            else if (result == 4) safe->apply (0.0f, 0.0f, 1.5f, 0.05f, 0.2f, 0.4f);
+        });
+    }
+
+    std::shared_ptr<TakePlayer> take;
+    juce::OwnedArray<ToneKnob> knobs;
+    juce::TextButton presetButton, resetButton;
+};
+
 TakeEditor::TakeEditor (Engine& engineToUse, std::shared_ptr<TakePlayer> takeToUse)
     : engine (engineToUse), take (std::move (takeToUse))
 {
@@ -510,6 +602,12 @@ TakeEditor::TakeEditor (Engine& engineToUse, std::shared_ptr<TakePlayer> takeToU
     songDrumsNote.setText (K ("원곡에 든 드럼을 떼어 내면 원곡 드럼만 줄이거나 뺄 수 있습니다."), juce::dontSendNotification);
     addChildComponent (songDrumsNote);
     updateSongDrumsRow();
+
+    // 드럼 소리 다듬기(녹음 뒤에도 드럼 소리를 바꾼다)
+    drumToneButton.setButtonText (K ("드럼 소리 다듬기"));
+    styleButton (drumToneButton, K ("드럼에만 EQ·드라이브·컴프레서·리버브를 겁니다. 미리 듣기와 완성본에 똑같이 적용되고, 녹음 파일은 그대로 둡니다."));
+    drumToneButton.onClick = [this] { showDrumTonePanel(); };
+    addAndMakeVisible (drumToneButton);
 
     // 타이밍
     timing = std::make_unique<StepSlider> (K ("드럼"), -150.0, 150.0, 1.0, 0.0, true, signedMs);
@@ -664,6 +762,23 @@ void TakeEditor::attachSeparatedSongDrums (const juce::File& songDrumsFile)
     setStatus (K ("원곡 드럼을 분리했습니다. '원곡 드럼'을 줄이면 원곡의 드럼 소리가 작아지고, 0이면 빠집니다."), false);
 }
 
+void TakeEditor::showDrumTonePanel()
+{
+    juce::CallOutBox::launchAsynchronously (std::make_unique<DrumTonePanel> (take),
+                                            drumToneButton.getScreenBounds(), nullptr);
+}
+
+void TakeEditor::paintOverChildren (juce::Graphics& g)
+{
+    // 드럼 소리 다듬기 값이 하나라도 들어가 있으면 단추에 점을 찍어 알려 준다
+    if (! take->toneIsNeutral())
+    {
+        const auto b = drumToneButton.getBounds().toFloat();
+        g.setColour (ui::accent);
+        g.fillEllipse (b.getRight() - 12.0f, b.getY() + 6.0f, 6.0f, 6.0f);
+    }
+}
+
 void TakeEditor::saveEditState()
 {
     captureEditState (take->info);
@@ -676,6 +791,12 @@ void TakeEditor::captureEditState (TakeInfo& info) const
     info.editDrum = (float) (drumVolume->getValue() / 100.0);
     info.editSong = (float) (songVolume->getValue() / 100.0);
     info.editSongDrums = (float) (songDrumsVolume->getValue() / 100.0);
+    info.editToneLow = take->toneLow.load();
+    info.editToneMid = take->toneMid.load();
+    info.editToneHigh = take->toneHigh.load();
+    info.editToneDrive = take->toneDrive.load();
+    info.editToneComp = take->toneComp.load();
+    info.editToneReverb = take->toneReverb.load();
     info.offsetMs = juce::roundToInt (timing->getValue());
     info.trimStart = take->trimStart.load();
     info.trimEnd = take->trimEnd.load();
@@ -1003,6 +1124,12 @@ void TakeEditor::setStatus (const juce::String& text, bool isError)
 //==============================================================================
 void TakeEditor::timerCallback()
 {
+    if (const bool toned = ! take->toneIsNeutral(); toned != shownToned)
+    {
+        shownToned = toned;
+        repaint();
+    }
+
     const bool playing = take->playing.load();
 
     if (playing != shownPlaying)
@@ -1119,6 +1246,7 @@ void TakeEditor::resized()
     y += 14;
 
     volumeTitleArea = { pad, y, width, 24 };
+    drumToneButton.setBounds (pad + width - 150, y - 3, 150, 30);
     y += 24 + 6;
     drumVolume->setBounds (pad, y, width, 40);
     y += 44;

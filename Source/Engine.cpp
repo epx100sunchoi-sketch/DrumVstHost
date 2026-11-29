@@ -378,7 +378,10 @@ bool MidiInbox::mapForPlugin (juce::uint8* data, int size) const noexcept
 void Engine::Strip::prepare (double newSampleRate)
 {
     eq.prepare (newSampleRate);
+    sat.prepare (newSampleRate);
     comp.prepare (newSampleRate);
+    reverb.prepare (newSampleRate);
+    reverbOn = false;
     gain.reset (newSampleRate, 0.03);
 }
 
@@ -389,8 +392,28 @@ void Engine::Strip::processTone (float* left, float* right, int numSamples, Chan
                  settings.high.load (std::memory_order_relaxed));
     eq.process (left, right, numSamples);
 
+    sat.setAmount (settings.drive.load (std::memory_order_relaxed));
+    sat.process (left, right, numSamples);
+
     comp.setAmount (settings.comp.load (std::memory_order_relaxed));
     comp.process (left, right, numSamples);
+
+    // 리버브: 끄면 꼬리를 지우고 쉰다
+    const float rev = settings.reverb.load (std::memory_order_relaxed);
+
+    if (rev > 0.001f)
+    {
+        if (! reverbOn)
+            reverb.clear();
+
+        reverbOn = true;
+        reverb.setAmount (rev);
+        reverb.process (left, right, numSamples);
+    }
+    else
+    {
+        reverbOn = false;
+    }
 }
 
 void Engine::Strip::applyFader (float* left, float* right, int numSamples, ChannelSettings& settings) noexcept
@@ -1900,6 +1923,8 @@ void Engine::loadSettings (juce::PropertiesFile& p)
         c.mid    = (float) juce::jlimit (-12.0, 12.0, p.getDoubleValue (prefix + "Mid", 0.0));
         c.high   = (float) juce::jlimit (-12.0, 12.0, p.getDoubleValue (prefix + "High", 0.0));
         c.comp   = (float) juce::jlimit (0.0, 1.0, p.getDoubleValue (prefix + "Comp", 0.0));
+        c.drive  = (float) juce::jlimit (0.0, 1.0, p.getDoubleValue (prefix + "Drive", 0.0));
+        c.reverb = (float) juce::jlimit (0.0, 1.0, p.getDoubleValue (prefix + "Reverb", 0.0));
     };
 
     loadChannel ("drum", drum, 1.0);
@@ -1955,6 +1980,8 @@ void Engine::saveState (juce::PropertiesFile& p)
         p.setValue (prefix + "Mid", (double) c.mid.load());
         p.setValue (prefix + "High", (double) c.high.load());
         p.setValue (prefix + "Comp", (double) c.comp.load());
+        p.setValue (prefix + "Drive", (double) c.drive.load());
+        p.setValue (prefix + "Reverb", (double) c.reverb.load());
     };
 
     saveChannel ("drum", drum);

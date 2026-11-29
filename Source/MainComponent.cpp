@@ -395,94 +395,15 @@ private:
 };
 
 //==============================================================================
-// 노브 하나 + 이름 + 현재 값. 가운데 값(0)이면 효과가 없다.
-class ToneKnob final : public juce::Component
-{
-public:
-    ToneKnob (const juce::String& nameToUse, bool isBipolar, std::atomic<float>& targetToUse, const juce::String& tooltip)
-        : name (nameToUse), bipolar (isBipolar), target (targetToUse)
-    {
-        slider.setSliderStyle (juce::Slider::RotaryHorizontalVerticalDrag);
-        slider.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
-        slider.setRotaryParameters (juce::MathConstants<float>::pi * 1.25f, juce::MathConstants<float>::pi * 2.75f, true);
-        slider.setMouseClickGrabsKeyboardFocus (false);
-        slider.setWantsKeyboardFocus (false);
-
-        if (bipolar)
-        {
-            slider.setRange (-12.0, 12.0, 0.5);
-            slider.getProperties().set ("bipolar", true);
-        }
-        else
-        {
-            slider.setRange (0.0, 100.0, 1.0);
-        }
-
-        slider.setDoubleClickReturnValue (true, 0.0);
-        slider.setTooltip (tooltip + K (" 더블클릭하면 0으로 돌아갑니다."));
-        refresh();
-
-        slider.onValueChange = [this]
-        {
-            target = (float) (bipolar ? slider.getValue() : slider.getValue() / 100.0);
-            repaint();
-
-            if (onChange != nullptr)
-                onChange();
-        };
-
-        addAndMakeVisible (slider);
-    }
-
-    std::function<void()> onChange;
-
-    void refresh()
-    {
-        slider.setValue (bipolar ? (double) target.load() : std::round ((double) target.load() * 100.0), juce::dontSendNotification);
-        repaint();
-    }
-
-    void resized() override
-    {
-        slider.setBounds (0, 0, getHeight(), getHeight());
-    }
-
-    void paint (juce::Graphics& g) override
-    {
-        const int textX = getHeight() + 8;
-        const int centre = getHeight() / 2;
-        const double value = slider.getValue();
-
-        g.setFont (ui::font (15.0f));
-        g.setColour (ui::text);
-        g.drawText (name, textX, centre - 20, getWidth() - textX, 20, juce::Justification::centredLeft);
-
-        juce::String valueText ("0");
-
-        if (value != 0.0)
-            valueText = bipolar ? (value > 0.0 ? "+" : "") + juce::String (value, 1) : juce::String (juce::roundToInt (value));
-
-        g.setFont (ui::font (13.5f));
-        g.setColour (value != 0.0 ? ui::accent : ui::textDim);
-        g.drawText (valueText, textX, centre + 1, getWidth() - textX, 18, juce::Justification::centredLeft);
-    }
-
-private:
-    juce::String name;
-    bool bipolar;
-    std::atomic<float>& target;
-    juce::Slider slider;
-};
-
-//==============================================================================
-// 믹서 한 줄: 이름 · 음소거 · 볼륨 · 숫자 · 미터 · 소리 다듬기.
+// 믹서 한 줄: 이름 · 음소거 · 볼륨 · 숫자 · 미터 · 소리 다듬기. (ToneKnob은 Widgets.h)
 class ChannelRow final : public juce::Component
 {
 public:
     static constexpr int rowHeight = 44, toneHeight = 62;
 
-    ChannelRow (const juce::String& nameToUse, ChannelSettings& settingsToUse, bool fullControls, double defaultVolume)
-        : name (nameToUse), settings (settingsToUse), full (fullControls)
+    ChannelRow (const juce::String& nameToUse, ChannelSettings& settingsToUse, bool fullControls, double defaultVolume,
+                bool drumEffects = false)
+        : name (nameToUse), settings (settingsToUse), full (fullControls), fx (drumEffects)
     {
         volume.setSliderStyle (juce::Slider::LinearHorizontal);
         volume.setTextBoxStyle (juce::Slider::NoTextBox, false, 0, 0);
@@ -520,7 +441,8 @@ public:
         toneButton.setClickingTogglesState (true);
         toneButton.setColour (juce::TextButton::buttonOnColourId, ui::controlHi);
         toneButton.setColour (juce::TextButton::textColourOnId, ui::text);
-        styleButton (toneButton, K ("저음·중음·고음(EQ)과 컴프레서를 조절합니다. 모두 0이면 원래 소리 그대로입니다."));
+        styleButton (toneButton, fx ? K ("저음·중음·고음(EQ), 드라이브, 컴프레서, 리버브를 조절합니다. 모두 0이면 원래 소리 그대로입니다.")
+                                    : K ("저음·중음·고음(EQ)과 컴프레서를 조절합니다. 모두 0이면 원래 소리 그대로입니다."));
         toneButton.onClick = [this]
         {
             toneOpen = toneButton.getToggleState();
@@ -534,7 +456,16 @@ public:
         knobs.add (new ToneKnob (K ("저음"), true, settings.low, K ("킥과 베이스처럼 낮은 소리를 키우거나 줄입니다.")));
         knobs.add (new ToneKnob (K ("중음"), true, settings.mid, K ("스네어와 목소리가 있는 가운데 소리를 키우거나 줄입니다.")));
         knobs.add (new ToneKnob (K ("고음"), true, settings.high, K ("심벌과 하이햇처럼 높고 밝은 소리를 키우거나 줄입니다.")));
-        knobs.add (new ToneKnob (K ("컴프레서"), false, settings.comp, K ("큰 소리와 작은 소리의 차이를 줄여 더 단단하게 들리게 합니다.")));
+
+        if (fx)
+            knobs.add (new ToneKnob (K ("드라이브"), false, settings.drive,
+                                     K ("소리 꼭대기를 따뜻하게 눌러 배음을 더합니다. 아날로그 장비를 거친 듯 도톰해집니다.")));
+
+        knobs.add (new ToneKnob (K ("컴프레서"), false, settings.comp,
+                                 K ("병렬 컴프레션: 세게 친 것과 약하게 친 것의 차이를 줄이고 몸통을 두껍게 합니다. 칠 때의 또렷함은 살립니다.")));
+
+        if (fx)
+            knobs.add (new ToneKnob (K ("리버브"), false, settings.reverb, K ("방 울림을 더해 전자드럼 모듈 소리의 건조함을 줄입니다.")));
 
         for (auto* knob : knobs)
         {
@@ -543,25 +474,42 @@ public:
         }
 
         resetButton.setButtonText (K ("원래대로"));
-        styleButton (resetButton, K ("네 개의 노브를 모두 0으로 되돌립니다."));
-        resetButton.onClick = [this]
-        {
-            settings.low = 0.0f;
-            settings.mid = 0.0f;
-            settings.high = 0.0f;
-            settings.comp = 0.0f;
-
-            for (auto* knob : knobs)
-                knob->refresh();
-
-            repaint();
-        };
+        styleButton (resetButton, K ("노브를 모두 0으로 되돌립니다."));
+        resetButton.onClick = [this] { applyTone (0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f); };
         addChildComponent (resetButton);
+
+        if (fx)
+        {
+            presetButton.setButtonText (K ("프리셋"));
+            styleButton (presetButton, K ("어울리는 노브 조합을 한 번에 고릅니다. 고른 뒤에 마음대로 더 다듬어도 됩니다."));
+            presetButton.onClick = [this]
+            {
+                juce::PopupMenu menu;
+                menu.addItem (1, K ("펀치: 또렷하고 단단하게"));
+                menu.addItem (2, K ("두껍게: 묵직한 몸통"));
+                menu.addItem (3, K ("밝게: 심벌이 반짝이게"));
+                menu.addItem (4, K ("공간감: 방에서 친 것처럼"));
+
+                juce::Component::SafePointer<ChannelRow> safe (this);
+
+                menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton), [safe] (int result)
+                {
+                    if (safe == nullptr)
+                        return;
+
+                    if (result == 1)      safe->applyTone (1.5f, -0.5f, 1.0f, 0.1f, 0.5f, 0.04f);
+                    else if (result == 2) safe->applyTone (3.5f, -2.0f, 1.0f, 0.25f, 0.35f, 0.05f);
+                    else if (result == 3) safe->applyTone (0.0f, -1.5f, 4.0f, 0.1f, 0.25f, 0.08f);
+                    else if (result == 4) safe->applyTone (0.0f, 0.0f, 1.5f, 0.05f, 0.2f, 0.4f);
+                });
+            };
+            addChildComponent (presetButton);
+        }
     }
 
     std::function<void()> onLayoutChanged;
 
-    int getIdealHeight() const noexcept   { return rowHeight + (toneOpen ? toneHeight : 0); }
+    int getIdealHeight() const noexcept   { return rowHeight + (toneOpen ? toneHeight * (fx ? 2 : 1) : 0); }
     bool isToneOpen() const noexcept      { return toneOpen; }
 
     void setToneOpen (bool shouldBeOpen)
@@ -633,10 +581,24 @@ public:
 
         tonePanel = area.withTrimmedLeft (48).withTrimmedBottom (6);
         auto panel = tonePanel.reduced (14, 6);
-        resetButton.setBounds (panel.removeFromRight (88).withSizeKeepingCentre (88, 30));
 
-        for (auto* knob : knobs)
-            knob->setBounds (panel.removeFromLeft (152));
+        if (! fx)
+        {
+            resetButton.setBounds (panel.removeFromRight (88).withSizeKeepingCentre (88, 30));
+
+            for (auto* knob : knobs)
+                knob->setBounds (panel.removeFromLeft (152));
+        }
+        else
+        {
+            // 두 줄: 윗줄 EQ(저음·중음·고음)와 프리셋, 아랫줄 드라이브·컴프레서·리버브와 원래대로
+            auto row1 = panel.removeFromTop (panel.getHeight() / 2);
+            presetButton.setBounds (row1.removeFromRight (88).withSizeKeepingCentre (88, 30));
+            resetButton.setBounds (panel.removeFromRight (88).withSizeKeepingCentre (88, 30));
+
+            for (int i = 0; i < knobs.size(); ++i)
+                knobs[i]->setBounds ((i < 3 ? row1 : panel).removeFromLeft (152));
+        }
     }
 
 private:
@@ -646,16 +608,36 @@ private:
             knob->setVisible (toneOpen);
 
         resetButton.setVisible (toneOpen);
+        presetButton.setVisible (toneOpen && fx);
+        repaint();
+    }
+
+    // 노브 여섯 값을 한 번에 넣는다(프리셋·원래대로). 넣은 값이 각 노브의 더블클릭 기본값이 된다.
+    void applyTone (float low, float mid, float high, float drive, float comp, float reverb)
+    {
+        settings.low = low;
+        settings.mid = mid;
+        settings.high = high;
+        settings.drive = drive;
+        settings.comp = comp;
+        settings.reverb = reverb;
+
+        for (auto* knob : knobs)
+        {
+            knob->refresh();
+            knob->makeCurrentValueDefault();
+        }
+
         repaint();
     }
 
     juce::String name;
     ChannelSettings& settings;
-    bool full, toneOpen = false;
+    bool full, fx, toneOpen = false;
 
     juce::Slider volume;
     LevelMeter meter;
-    juce::TextButton muteButton, toneButton, resetButton;
+    juce::TextButton muteButton, toneButton, resetButton, presetButton;
     juce::OwnedArray<ToneKnob> knobs;
     juce::Rectangle<int> nameArea, valueArea, tonePanel;
 };
@@ -1100,7 +1082,7 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     engine.metronomeOn = metronomeButton.getToggleState();
 
     // ④ 볼륨 맞추기
-    drumRow = std::make_unique<ChannelRow> (K ("드럼"), engine.drum, true, 100.0);
+    drumRow = std::make_unique<ChannelRow> (K ("드럼"), engine.drum, true, 100.0, true);   // 드라이브·리버브는 드럼에만
     songRow = std::make_unique<ChannelRow> (K ("원곡"), engine.song, true, 70.0);
     masterRow = std::make_unique<ChannelRow> (K ("전체"), engine.master, false, 100.0);
 
@@ -3105,6 +3087,18 @@ void MainComponent::openTakeEditor (const juce::File& takeFolder)
             info.offsetMs = carried.offsetMs;
             info.trimStart = carried.trimStart;
             info.trimEnd = carried.trimEnd;
+            info.editToneLow = carried.editToneLow;
+            info.editToneMid = carried.editToneMid;
+            info.editToneHigh = carried.editToneHigh;
+            info.editToneDrive = carried.editToneDrive;
+            info.editToneComp = carried.editToneComp;
+            info.editToneReverb = carried.editToneReverb;
+            take->toneLow = carried.editToneLow;
+            take->toneMid = carried.editToneMid;
+            take->toneHigh = carried.editToneHigh;
+            take->toneDrive = carried.editToneDrive;
+            take->toneComp = carried.editToneComp;
+            take->toneReverb = carried.editToneReverb;
         }
 
         safe->pendingEditState.reset();

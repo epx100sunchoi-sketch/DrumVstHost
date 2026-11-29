@@ -42,6 +42,7 @@ public:
     void setStatusText (const juce::String& text, bool isError)   { setStatus (text, isError); }
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     void visibilityChanged() override;
@@ -58,6 +59,7 @@ private:
     void exportFinal();
     void setStatus (const juce::String& text, bool isError);
     void updateSongDrumsRow();
+    void showDrumTonePanel();
 
     Engine& engine;
     std::shared_ptr<TakePlayer> take;
@@ -66,7 +68,7 @@ private:
     std::unique_ptr<IconButton> playButton, rewindButton;
     std::unique_ptr<StepSlider> drumVolume, songVolume, songDrumsVolume, timing;
     juce::Label timeLabel, rangeLabel, statusLabel, songDrumsNote;
-    juce::TextButton resetRangeButton, latencyButton, openFolderButton, saveButton, separateButton;
+    juce::TextButton resetRangeButton, latencyButton, openFolderButton, saveButton, separateButton, drumToneButton;
     juce::ComboBox formatBox;   // 완성본 형식: MP3·WAV
     juce::Rectangle<int> headerArea, volumeTitleArea, timingTitleArea, hintArea, songDrumsNameArea;
     int dividers[4] {};
@@ -85,7 +87,7 @@ private:
     bool midiBusy = false;
     void chooseEditedMidi();
     void updateMidiRow();
-    bool shownPlaying = false;
+    bool shownPlaying = false, shownToned = false;
     int latencyPullMs = 0;
     juce::String shownTime;
     juce::File lastExport;

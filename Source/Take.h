@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Common.h"
+#include "Dsp.h"
 
 // 녹음 한 번(테이크)은 폴더 하나다.
 //   믹스.wav  들리던 그대로(24비트)
@@ -56,6 +57,8 @@ struct TakeInfo
     // 다듬기 창에서 마지막으로 쓴 값
     bool edited = false;
     float editDrum = 1.0f, editSong = 0.7f;
+    float editToneLow = 0.0f, editToneMid = 0.0f, editToneHigh = 0.0f;       // 드럼 소리 다듬기(EQ dB)
+    float editToneDrive = 0.0f, editToneComp = 0.0f, editToneReverb = 0.0f;  // 드라이브·컴프·리버브(0~1)
     float editSongDrums = 1.0f;                   // 원곡에 남길 원곡 드럼(1 = 녹음 그대로, 0 = 뺌)
     int offsetMs = 0;
     juce::int64 trimStart = 0, trimEnd = 0;
@@ -67,6 +70,23 @@ struct TakeInfo
 
 bool isTakeFolder (const juce::File&);
 juce::Array<juce::File> findRecentTakes (const juce::File& recordFolder, int maxCount);
+
+//==============================================================================
+// 다듬기 창의 '드럼 소리 다듬기': 드럼 스템에만 거는 톤 사슬(EQ → 드라이브 → 컴프레서 → 리버브).
+// 메인 창 믹서의 드럼 채널과 같은 소리가 나도록 Engine::Strip과 같은 값으로 돈다.
+struct MixTone
+{
+    void prepare (double sampleRate);
+    void process (float* left, float* right, int numSamples,
+                  float low, float mid, float high, float drive, float comp, float reverbAmount) noexcept;
+
+    mixdsp::ToneEq eq;
+    mixdsp::Saturator sat;
+    mixdsp::Compressor compressor;
+    mixdsp::PlateReverb reverb;
+    bool reverbOn = false;
+    double rate = 0.0;
+};
 
 //==============================================================================
 // 녹음 다듬기: 드럼·원곡을 메모리에 올려 두고 볼륨·타이밍·구간을 바꿔 가며 미리 듣고 저장한다.
@@ -88,6 +108,11 @@ public:
     std::atomic<float> drumGain { 1.0f }, songGain { 0.49f };   // 실제 배율
     std::atomic<float> songDrumAmount { 1.0f };                  // 원곡에 남길 원곡 드럼(0~1). 원곡 드럼 파일이 있을 때만 쓴다
     std::atomic<int> offsetSamples { 0 };                        // + 이면 드럼을 뒤로(늦게) 민다
+
+    // 드럼 소리 다듬기(드럼 스템에만). 미리 듣기와 완성본 저장에 똑같이 적용되고, 녹음 파일은 그대로 둔다.
+    std::atomic<float> toneLow { 0.0f }, toneMid { 0.0f }, toneHigh { 0.0f };    // EQ dB
+    std::atomic<float> toneDrive { 0.0f }, toneComp { 0.0f }, toneReverb { 0.0f };   // 0~1
+    bool toneIsNeutral() const noexcept;
 
     // 원곡 드럼(원곡.wav 안에 든 드럼)이 있는지. 있으면 songDrumAmount로 원곡 드럼만 줄이거나 뺄 수 있다.
     bool hasSongDrums() const noexcept                         { return songDrumsReady.load (std::memory_order_acquire); }
@@ -121,6 +146,12 @@ private:
 
     static bool readStereo (const juce::File& file, juce::AudioBuffer<float>& buffer, double& sampleRate);
     float songDrumGainFor (float songGainValue) const noexcept;   // 원곡 드럼에 곱할 배율(0 이하: 그만큼 뺀다)
+
+    // 드럼 소리 다듬기: 드럼만 scratch에 모아 톤을 걸고 좌우에 더한다(오디오 스레드 전용)
+    void toneInto (float* left, float* right, float* scratchL, float* scratchR, int numSamples, double outputRate) noexcept;
+    MixTone previewTone;
+    juce::AudioBuffer<float> toneScratch;
+    double toneRate = 0.0;
 
     std::atomic<juce::int64> seekRequest { -1 };
     float currentDrumGain = -1.0f, currentSongGain = -1.0f;   // 오디오 스레드 전용(값을 부드럽게 바꾼다)
