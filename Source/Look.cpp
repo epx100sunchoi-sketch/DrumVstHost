@@ -236,7 +236,7 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool hig
 
         if (const auto* drawable = icon (name, colour))
             drawable->drawWithin (g, area.toFloat().withSizeKeepingCentre (size, size).translated (nudge, 0.0f),
-                                  juce::RectanglePlacement::centred, 1.0f);
+                                  juce::RectanglePlacement::centred, colour.getFloatAlpha());
 
         return;
     }
@@ -254,7 +254,7 @@ void Look::drawButtonText (juce::Graphics& g, juce::TextButton& button, bool hig
 
     if (const auto* drawable = icon (name, colour))
         drawable->drawWithin (g, { left, (float) area.getCentreY() - iconSize * 0.5f, iconSize, iconSize },
-                              juce::RectanglePlacement::centred, 1.0f);
+                              juce::RectanglePlacement::centred, colour.getFloatAlpha());
 
     g.drawText (button.getButtonText(),
                 juce::Rectangle<float> (left + iconSize + gap, (float) area.getY(),

@@ -50,8 +50,9 @@ struct TakeInfo
     float drumVolume = 1.0f, songVolume = 0.7f;   // 녹음할 때의 볼륨(0~1, 화면의 0~100)
     float latencyMs = -1.0f;                      // 녹음할 때의 추정 지연
     juce::String songName;
-    juce::String title;   // '지난 녹음'에서 사용자가 붙인 이름(없으면 원곡 이름). 원곡 이름은 드럼 분리 재사용에 그대로 쓴다
-    juce::String displayName() const   { return title.isNotEmpty() ? title : songName; }
+    juce::String title;     // '지난 녹음'에서 사용자가 붙인 이름. 원곡 이름(songName)은 드럼 분리 재사용에 그대로 쓴다
+    bool hasTitle = false;  // 이름을 붙였는가(비워 둔 것도 이름이다: 그때는 곡 이름도 보이지 않는다)
+    juce::String displayName() const   { return hasTitle ? title : songName; }
     juce::Time recordedAt;
 
     // 연주 MIDI(TakeMidi.h). 틱 0 = 녹음 시각 midiStart초. midiBrand는 DrumModule::Brand(음 번호를 바꾸는 표)
@@ -78,6 +79,7 @@ struct TakeInfo
 bool isTakeFolder (const juce::File&);
 // 녹음 폴더·완성본 이름에 붙이는 곡 제목(파일 이름에 쓸 수 없는 글자는 빼고 50자까지, 없으면 빈 글자)
 juce::String songPartForName (const juce::String& songName);
+juce::String cleanTakeName (const juce::String& name);   // 붙여 넣은 탭·줄바꿈 같은 제어 문자를 빈칸으로
 juce::Array<juce::File> findRecentTakes (const juce::File& recordFolder, int maxCount);
 
 //==============================================================================

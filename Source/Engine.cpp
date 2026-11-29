@@ -1136,8 +1136,6 @@ double normaliseClickSpeed (double speed) noexcept
     return speed >= 1.5 ? 2.0 : (speed <= 0.75 ? 0.5 : 1.0);
 }
 
-// 절반 빠르기에서 이 번호의 박을 치는가: 마디 첫 박부터 한 박 걸러(7/8처럼 홀수 박 마디에서도 첫 박은 늘 친다).
-// 첫 마디 첫 박 앞의 박(번호가 음수일 수도 있다)은 거기서 거슬러 센다.
 // 녹음에 적을 곡 제목. '지난 노래'에서 원본 파일 없이 연 곡은 분석 폴더의 original.wav이므로 폴더 이름("곡 이름 해시")에서 꺼낸다.
 juce::String songTitleOf (const juce::File& file)
 {
@@ -1147,6 +1145,8 @@ juce::String songTitleOf (const juce::File& file)
     return file.getFileNameWithoutExtension();
 }
 
+// 절반 빠르기에서 이 번호의 박을 치는가: 마디 첫 박부터 한 박 걸러(7/8처럼 홀수 박 마디에서도 첫 박은 늘 친다).
+// 첫 마디 첫 박 앞의 박(번호가 음수일 수도 있다)은 거기서 거슬러 센다.
 bool clickedAtHalfSpeed (const BeatMap& map, int index) noexcept
 {
     for (int d = juce::jmin (index, (int) map.downbeat.size() - 1); d >= 0; --d)
@@ -1562,6 +1562,12 @@ bool Engine::startRecording (const juce::File& parentFolder, juce::String& error
     if (renderingDrums.load())
     {
         error = K ("고친 MIDI로 드럼을 다시 만드는 중입니다. 끝난 뒤에 녹음해 주세요.");
+        return false;
+    }
+
+    if (sampleRate <= 0.0)   // 소리 장치를 한 번도 열지 못했다('녹음 파일을 만들 수 없습니다'로 헷갈리지 않게)
+    {
+        error = K ("소리 장치가 열려 있지 않아 녹음할 수 없습니다. '소리 장치 설정'에서 장치를 골라 주세요.");
         return false;
     }
 

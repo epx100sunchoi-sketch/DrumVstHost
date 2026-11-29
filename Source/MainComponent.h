@@ -55,8 +55,10 @@ public:
     void setHeightForTest (int height)           { userHeight = height; layoutChanged(); }   // 확인용
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;   // 스페이스 = 재생, Backspace = 처음으로, R = 녹음
+    bool keyStateChanged (bool isKeyDown) override;
     void mouseUp (const juce::MouseEvent&) override;
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
@@ -97,6 +99,13 @@ private:
     void togglePlay();
     void toggleRecording();
     void finishRecording();
+    juce::File endRecording (double& seconds);   // 녹음을 멈추고 마무리(알림 없이). 만들어진 녹음 폴더를 돌려준다
+    void rewindOrRestart();                       // Backspace·처음으로: 곡 처음으로 가서 멈춘다(녹음 중이면 다시 녹음 대기)
+    void setRerecordArmed (bool armed);           // 녹음 중 처음으로 돌아온 뒤: Space(또는 R)를 누르면 처음부터 다시 녹음
+    void cancelRerecord();
+    void layoutStatusStrip();
+    bool rerecordArmed = false;
+    bool songStatusError = false;
     void toggleTakes();      // '지난 녹음' 펼치기·접기(설정과는 하나만 펼친다)
     void refreshTakes();
     void chooseRecordFolder();
@@ -194,6 +203,7 @@ private:
     };
 
     Panel setupPanel;
+    Panel statusStrip;                  // 안내 한 줄(재생 줄 바로 위에 잠깐 겹쳐 띄운다)
     juce::TextButton setupButton;
     bool setupShownReady = false;       // 준비 끝(드럼·소리 장치·플러그인)으로 본 상태. 잠깐 끊겨도 바로 바뀌지 않게
     int setupChangeSeconds = 0;
@@ -218,6 +228,11 @@ private:
     juce::Viewport takesScroller;
     int baseHeight = 0;                 // 목록을 뺀 높이(맨 위 ~ 재생 줄 아래)
     int takesShown = 0;                 // 목록에 준 높이(접었으면 0)
+    int takesUserHeight = 0;            // 사용자가 창을 끌어 정한 목록 높이(0이면 목록에 맞춘다)
+    int minBaseHeight() const;          // 가운데 스크롤 영역을 이만큼은 남긴다
+
+    // 누르고 있는 동안 오는 키 자동 반복은 한 번으로 친다(R을 누르고 있으면 녹음이 켜졌다 꺼졌다 하지 않게)
+    juce::Array<int> heldKeys;
 
     // 녹음 직후 알림(바로 다듬기 창을 열지 않고 여기서 고른다)
     juce::File toastTake;
@@ -288,6 +303,8 @@ private:
     juce::String autoLoadNote;             // 저절로 불러온 플러그인 안내(불러오기가 끝나면 보여 준다)
     bool loadingPlugin = false;
     int pluginScanCounter = 0;
+    bool pluginBoxCompact = false;         // 설정을 접었을 때: 위 줄이 좁아 VST 이름에서 회사 이름을 뺀다
+    juce::String pluginItemText (size_t index) const;
     void checkForNewPlugins();
 
     // ③ 원곡과 녹음

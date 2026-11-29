@@ -453,6 +453,19 @@ public:
         setSize (496, 58 * 2 + 12 + 30 + 24);
     }
 
+    // 풍선은 따로 뜬 창이라 키가 다듬기 창으로 가지 않는다. 소리를 다듬으며 Space·Backspace를 쓰게 넘겨준다.
+    struct KeyForwarder final : public juce::KeyListener
+    {
+        std::function<bool (const juce::KeyPress&)> onKey;
+
+        bool keyPressed (const juce::KeyPress& key, juce::Component*) override
+        {
+            return onKey != nullptr && onKey (key);
+        }
+    };
+
+    KeyForwarder keyForwarder;
+
     void resized() override
     {
         auto area = getLocalBounds().reduced (12);
@@ -550,9 +563,9 @@ TakeEditor::TakeEditor (Engine& engineToUse, std::shared_ptr<TakePlayer> takeToU
 
     rewindButton = std::make_unique<IconButton>();
     rewindButton->setContent (IconButton::Icon::rewind, K ("처음으로"));
-    rewindButton->setTooltip (K ("남길 구간의 처음으로 돌아갑니다. (Backspace)"));
+    rewindButton->setTooltip (K ("남길 구간의 처음으로 돌아가 멈춥니다. (Backspace)"));
     rewindButton->setKeyHint (juce::String::fromUTF8 ("\xe2\x8c\xab"));   // ⌫
-    rewindButton->onClick = [this] { take->seek (take->trimStart.load()); };
+    rewindButton->onClick = [this] { take->playing = false; take->seek (take->trimStart.load()); };
     addAndMakeVisible (*rewindButton);
 
     styleLabel (timeLabel, 15.0f, ui::text);
@@ -775,8 +788,16 @@ void TakeEditor::attachSeparatedSongDrums (const juce::File& songDrumsFile)
 
 void TakeEditor::showDrumTonePanel()
 {
-    juce::CallOutBox::launchAsynchronously (std::make_unique<DrumTonePanel> (take),
-                                            drumToneButton.getScreenBounds(), nullptr);
+    auto panel = std::make_unique<DrumTonePanel> (take);
+    juce::Component::SafePointer<TakeEditor> safe (this);
+    panel->keyForwarder.onKey = [safe] (const juce::KeyPress& key)
+    {
+        return safe != nullptr && (key == juce::KeyPress::spaceKey || key == juce::KeyPress::backspaceKey) && safe->keyPressed (key);
+    };
+
+    auto* forwarder = &panel->keyForwarder;   // 풍선 내용과 함께 지워진다(풍선이 먼저 지워진다)
+    auto& box = juce::CallOutBox::launchAsynchronously (std::move (panel), drumToneButton.getScreenBounds(), nullptr);
+    box.addKeyListener (forwarder);
 }
 
 void TakeEditor::paintOverChildren (juce::Graphics& g)
@@ -1191,6 +1212,8 @@ void TakeEditor::setStatus (const juce::String& text, bool isError)
 //==============================================================================
 void TakeEditor::timerCallback()
 {
+    heldKeys.removeIf ([] (int code) { return ! juce::KeyPress::isKeyCurrentlyDown (code); });
+
     if (const bool toned = ! take->toneIsNeutral(); toned != shownToned)
     {
         shownToned = toned;
@@ -1220,14 +1243,23 @@ void TakeEditor::timerCallback()
 
 bool TakeEditor::keyPressed (const juce::KeyPress& key)
 {
+    if (key == juce::KeyPress::spaceKey || key == juce::KeyPress::backspaceKey)
+    {
+        if (heldKeys.contains (key.getKeyCode()))   // 누르고 있어서 다시 온 것
+            return true;
+
+        heldKeys.add (key.getKeyCode());
+    }
+
     if (key == juce::KeyPress::spaceKey)
     {
         togglePlay();
         return true;
     }
 
-    if (key == juce::KeyPress::backspaceKey)
+    if (key == juce::KeyPress::backspaceKey)   // 처음으로 가서 멈춘다
     {
+        take->playing = false;
         take->seek (take->trimStart.load());
         return true;
     }

@@ -1178,7 +1178,16 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     body.addAndMakeVisible (songName);
 
     waveform = std::make_unique<WaveformView> (engine.getThumbnail());
-    waveform->onSeek = [this] (double seconds) { engine.setPosition (seconds); };
+    waveform->onSeek = [this] (double seconds)
+    {
+        if (engine.isRecording())   // 녹음 중에 곡이 튀면 녹음의 박 위치가 어긋난다
+        {
+            setSongStatus (K ("녹음 중에는 곡 위치를 옮기지 않습니다. 처음부터 다시 하려면 Backspace를 누르세요."), false, 5);
+            return;
+        }
+
+        engine.setPosition (seconds);
+    };
     body.addAndMakeVisible (*waveform);
 
     playButton = std::make_unique<IconButton>();
@@ -1189,8 +1198,8 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
 
     rewindButton = std::make_unique<IconButton>();
     rewindButton->setContent (IconButton::Icon::rewind, K ("처음으로"));
-    rewindButton->setTooltip (K ("곡의 맨 앞으로 돌아갑니다. (Backspace)"));
-    rewindButton->onClick = [this] { engine.rewind(); };
+    rewindButton->setTooltip (K ("곡의 맨 앞으로 돌아가 멈춥니다. 녹음 중이면 끊긴 녹음은 휴지통으로 보내고, Space를 누르면 처음부터 다시 녹음합니다. (Backspace)"));
+    rewindButton->onClick = [this] { rewindOrRestart(); };
     addAndMakeVisible (*rewindButton);
 
     styleLabel (timeLabel, 15.0f, ui::text);
@@ -1198,9 +1207,20 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     timeLabel.setText ("0:00 / 0:00", juce::dontSendNotification);
     addAndMakeVisible (timeLabel);
 
+    // 안내 한 줄: 재생 줄 바로 위에 잠깐 띄운다(재생 줄 안의 좁은 칸에서는 긴 안내가 읽히지 않는다)
     styleLabel (songStatus, 13.5f, ui::textDim);
-    songStatus.setJustificationType (juce::Justification::centredRight);
-    addAndMakeVisible (songStatus);
+    songStatus.setJustificationType (juce::Justification::centredLeft);
+    statusStrip.painter = [this] (juce::Graphics& g)
+    {
+        const auto r = statusStrip.getLocalBounds().toFloat().reduced (0.5f);
+        g.setColour (ui::surface);
+        g.fillRoundedRectangle (r, 6.0f);
+        g.setColour (songStatusError ? ui::red.withAlpha (0.6f) : ui::outline);
+        g.drawRoundedRectangle (r, 6.0f, 1.0f);
+    };
+    statusStrip.setInterceptsMouseClicks (false, false);
+    statusStrip.addAndMakeVisible (songStatus);
+    addChildComponent (statusStrip);
 
     recordingsButton.setButtonText (K ("지난 녹음"));
     styleButton (recordingsButton, K ("녹음한 연주를 다시 열어 볼륨과 타이밍을 다듬거나, 녹음 폴더를 엽니다."));
@@ -1341,7 +1361,7 @@ MainComponent::MainComponent (Engine& engineToUse, juce::PropertiesFile& setting
     setupShownReady = settings.getBoolValue ("setupWasReady", false);   // 지난번에 준비가 끝났으면 접은 채로 시작
     setupButton.setButtonText (isSetupOpen() ? K ("설정 접기") : K ("설정"));
     userHeight = settings.getIntValue ("windowHeight", 0);
-    autoHeight = juce::jmin (getIdealHeight(), userHeight > 0 ? userHeight : getFitHeight());
+    autoHeight = juce::jmin (getIdealHeight(), userHeight > 0 ? juce::jmin (userHeight, getFitHeight()) : getFitHeight());
     baseHeight = autoHeight;
     setSize (windowWidth, autoHeight);
 
@@ -1494,8 +1514,7 @@ int MainComponent::getBodyHeight() const
 
 int MainComponent::getIdealHeight() const
 {
-    return barHeight + getBodyHeight() + (toastTake != juce::File() ? toastHeight : 0) + transportHeight
-         + (takesOpen ? takesPanel->getIdealHeight() : 0);
+    return barHeight + getBodyHeight() + transportHeight + (takesOpen ? takesPanel->getIdealHeight() : 0);
 }
 
 int MainComponent::getFitHeight() const
@@ -1545,14 +1564,17 @@ void MainComponent::layoutChanged()
 {
     setupButton.setButtonText (isSetupOpen() ? K ("설정 접기") : K ("설정"));
 
-    const int idealBase = barHeight + getBodyHeight() + (toastTake != juce::File() ? toastHeight : 0) + transportHeight;
-    baseHeight = juce::jmin (idealBase, userHeight > 0 ? userHeight : getFitHeight());
+    // 녹음 알림은 가운데 스크롤 영역에서 자리를 빌린다: 알림이 뜨고 사라져도 창 높이와 재생·녹음 단추 자리는 그대로다
+    const int idealBase = barHeight + getBodyHeight() + transportHeight;
+    const int fitHeight = getFitHeight();
+    baseHeight = juce::jmin (idealBase, userHeight > 0 ? juce::jmin (userHeight, fitHeight) : fitHeight);
     takesShown = 0;
 
     if (takesOpen)
     {
         // 재생 줄 아래, 화면 끝까지 남은 만큼만 쓴다(넘치는 목록은 그 안에서 스크롤)
-        const int want = takesPanel->getIdealHeight();
+        const int ideal = takesPanel->getIdealHeight();
+        const int want = takesUserHeight > 0 ? juce::jmin (ideal, takesUserHeight) : ideal;
         int below = want;
 
         if (isShowing())
@@ -1560,6 +1582,10 @@ void MainComponent::layoutChanged()
                 below = display->userArea.getBottom() - (getScreenY() + baseHeight) - 8;
 
         takesShown = juce::jlimit (juce::jmin (want, 140), want, below);
+
+        // 그래도 화면에 다 들어가지 않으면(작은 화면에서 설정을 펼쳤을 때) 가운데를 줄여 목록 자리를 만든다
+        if (baseHeight + takesShown > fitHeight)
+            baseHeight = juce::jmax (minBaseHeight(), fitHeight - takesShown);
     }
 
     autoHeight = baseHeight + takesShown;
@@ -1623,6 +1649,31 @@ void drawSectionTitle (juce::Graphics& g, int top, int number, const char* title
 }
 } // namespace
 
+// 설정을 접어 두었는데 소리 장치나 드럼 VST에 문제가 있으면 '설정' 단추에 빨간 점을 찍는다
+void MainComponent::paintOverChildren (juce::Graphics& g)
+{
+    if (isSetupOpen() || (deviceOpen && engine.getPlugin() != nullptr))
+        return;
+
+    // 단추 가운데에 놓인 아이콘+글자의 오른쪽 위에 붙인다
+    const auto b = setupButton.getBounds().toFloat();
+    const float content = 15.0f + 7.0f + juce::GlyphArrangement::getStringWidth (ui::font (14.5f), setupButton.getButtonText());
+    const float x = juce::jmin (b.getRight() - 8.0f, b.getCentreX() + content * 0.5f + 2.0f);
+    g.setColour (ui::red);
+    g.fillEllipse (x, b.getCentreY() - 12.0f, 7.0f, 7.0f);
+}
+
+juce::String MainComponent::pluginItemText (size_t index) const
+{
+    const auto& entry = pluginEntries[index];
+
+    if (pluginBoxCompact)
+        return entry.name.endsWithChar (')') && entry.name.contains (" (") ? entry.name.upToLastOccurrenceOf (" (", false, false)
+                                                                            : entry.name;
+
+    return entry.userAdded ? entry.name + K (" (직접 추가)") : entry.name;
+}
+
 void MainComponent::paint (juce::Graphics& g)
 {
     g.fillAll (ui::bg);
@@ -1657,15 +1708,15 @@ void MainComponent::paint (juce::Graphics& g)
 
         const auto primary = drumConnected ? (connectedModule.isKnown() ? connectedModule.displayName() : midiNames[0])
                                            : K ("드럼을 연결해 주세요");
-        juce::String secondary;
+        juce::StringArray secondary;
 
         if (engine.getPlugin() != nullptr && isSetupOpen())
-            secondary << juce::String::fromUTF8 ("· ") << engine.getPluginName();
+            secondary.add (engine.getPluginName());
 
         if (! deviceOpen)
-            secondary << juce::String::fromUTF8 (" · ") << K ("소리 장치를 골라 주세요");
+            secondary.add (K ("소리 장치를 골라 주세요"));
         else if (latencyMs >= 0.0f)
-            secondary << juce::String::fromUTF8 (" · ") << juce::String (latencyMs, 1) << "ms";
+            secondary.add (juce::String (latencyMs, 1) + "ms");
 
         const auto font = ui::font (15.5f, true);
         int x = barLedArea.getRight() + 10;
@@ -1673,9 +1724,25 @@ void MainComponent::paint (juce::Graphics& g)
         g.setColour (ui::text);
         g.drawText (primary, x, 0, juce::jmax (0, barTextRight - x), barHeight, juce::Justification::centredLeft);
         x += juce::GlyphArrangement::getStringWidthInt (font, primary) + 10;
-        g.setFont (ui::font (14.0f));
+
+        // 끝이 "…"로 잘린 글은 적지 않는다: 들어가지 않으면 앞(VST 이름)부터 뺀다.
+        // 접힌 줄에서 다 빠지면 '설정' 단추의 빨간 점이 알려 준다(paintOverChildren).
+        const auto small = ui::font (14.0f);
+        g.setFont (small);
         g.setColour (deviceOpen ? ui::textDim : ui::red);
-        g.drawText (secondary.trimStart(), x, 0, juce::jmax (0, barTextRight - x), barHeight, juce::Justification::centredLeft);
+
+        while (! secondary.isEmpty())
+        {
+            const auto text = juce::String::fromUTF8 ("· ") + secondary.joinIntoString (juce::String::fromUTF8 (" · "));
+
+            if (x + juce::GlyphArrangement::getStringWidthInt (small, text) <= barTextRight)
+            {
+                g.drawText (text, x, 0, barTextRight - x, barHeight, juce::Justification::centredLeft);
+                break;
+            }
+
+            secondary.remove (0);
+        }
 
         if (! isSetupOpen())
         {
@@ -1837,20 +1904,36 @@ void MainComponent::resized()
     const bool open = isSetupOpen();
     int y = 0;
 
-    if (getHeight() != autoHeight && isShowing())   // 사용자가 창 높이를 직접 바꿨다
+    // 사용자가 창 높이를 직접 바꿨다(화면 배율 반올림으로 생기는 1~2px 차이는 빼고)
+    if (std::abs (getHeight() - autoHeight) > 2 && isShowing())
     {
+        const int h = getHeight();
+        const int idealBase = barHeight + getBodyHeight() + transportHeight;
+
         if (takesOpen)
         {
-            takesShown = juce::jmax (0, getHeight() - baseHeight);   // 목록을 펼쳤으면 목록 높이를 바꾼 것으로 본다
+            // 목록 높이부터 바꾼다. 목록이 너무 작아지면 가운데를 줄이고(재생 줄이 창 밖으로 밀리지 않게),
+            // 목록이 다 보이고도 남으면 가운데를 늘린다.
+            const int ideal = takesPanel->getIdealHeight();
+            int base = baseHeight;
+
+            if (h - base < juce::jmin (ideal, 100))
+                base = h - juce::jmin (ideal, 100);
+
+            if (h - base > ideal)
+                base = juce::jmin (idealBase, h - ideal);
+
+            baseHeight = juce::jmax (juce::jmin (minBaseHeight(), h), base);
+            takesShown = juce::jmax (0, h - baseHeight);
+            takesUserHeight = takesShown;
         }
         else
         {
-            const int idealBase = barHeight + getBodyHeight() + (toastTake != juce::File() ? toastHeight : 0) + transportHeight;
-            userHeight = getHeight() >= idealBase ? 0 : getHeight();
-            baseHeight = getHeight();
+            userHeight = h >= idealBase ? 0 : h;
+            baseHeight = h;
         }
 
-        autoHeight = getHeight();
+        autoHeight = h;
     }
 
     if (! takesOpen)
@@ -1879,6 +1962,18 @@ void MainComponent::resized()
 
         if (item->getParentComponent() != parent)
             parent->addAndMakeVisible (item);
+    }
+
+    // 접었을 때는 위 줄이 좁으니 VST 이름에서 회사 이름 "(XLN Audio)"를 뺀다(글자가 옆으로 눌리지 않게)
+    if (pluginBoxCompact != ! open)
+    {
+        pluginBoxCompact = ! open;
+
+        for (size_t i = 0; i < pluginEntries.size(); ++i)
+            if (pluginBox.indexOfItemId ((int) i + 1) >= 0)
+                pluginBox.changeItemText ((int) i + 1, pluginItemText (i));
+
+        pluginBox.setSelectedId (pluginBox.getSelectedId(), juce::dontSendNotification);   // 보이는 글자도 바꾼다
     }
 
     if (! open)
@@ -2035,9 +2130,9 @@ void MainComponent::resized()
         timeLabel.setBounds (row.removeFromLeft (140));
         const int recordingsWidth = fit (recordingsButton, 108);
         recordingsButton.setBounds (row.removeFromRight (recordingsWidth).withSizeKeepingCentre (recordingsWidth, 34));
-        row.removeFromRight (10);
-        songStatus.setBounds (row);
     }
+
+    layoutStatusStrip();
 
     // 지난 녹음: 재생 줄 아래(재생·녹음 단추 자리는 그대로)
     takesScroller.setVisible (takesOpen);
@@ -2053,6 +2148,18 @@ void MainComponent::resized()
 
 bool MainComponent::keyPressed (const juce::KeyPress& key)
 {
+    const bool recordKey = key.isKeyCode ('R') && ! key.getModifiers().isAnyModifierKeyDown();
+
+    if (key == juce::KeyPress::spaceKey || key == juce::KeyPress::backspaceKey || recordKey)
+    {
+        const int code = recordKey ? 'R' : key.getKeyCode();
+
+        if (heldKeys.contains (code))   // 누르고 있어서 다시 온 것(자동 반복)
+            return true;
+
+        heldKeys.add (code);
+    }
+
     if (key == juce::KeyPress::spaceKey)
     {
         togglePlay();
@@ -2061,19 +2168,34 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     if (key == juce::KeyPress::backspaceKey)
     {
-        if (! engine.isRecording())   // 녹음 중에 곡이 처음으로 튀면 녹음이 망가진다
-            engine.rewind();
-
+        rewindOrRestart();
         return true;
     }
 
-    if (key.isKeyCode ('R') && ! key.getModifiers().isAnyModifierKeyDown())   // 한글 입력 상태여도 R 자리
+    if (recordKey)   // 한글 입력 상태여도 R 자리
     {
         toggleRecording();
         return true;
     }
 
+    if (key == juce::KeyPress::escapeKey && rerecordArmed)
+    {
+        cancelRerecord();
+        return true;
+    }
+
     return false;
+}
+
+bool MainComponent::keyStateChanged (bool)
+{
+    heldKeys.removeIf ([] (int code) { return ! juce::KeyPress::isKeyCurrentlyDown (code); });
+    return false;
+}
+
+int MainComponent::minBaseHeight() const
+{
+    return barHeight + 120 + (toastTake != juce::File() ? toastHeight : 0) + transportHeight;
 }
 
 //==============================================================================
@@ -2111,6 +2233,7 @@ void MainComponent::filesDropped (const juce::StringArray& files, int, int)
 void MainComponent::timerCallback()
 {
     const auto now = juce::Time::getMillisecondCounter();
+    heldKeys.removeIf ([] (int code) { return ! juce::KeyPress::isKeyCurrentlyDown (code); });   // 다른 창에서 뗀 키
 
     drumRow->updateMeter();
     songRow->updateMeter();
@@ -2900,7 +3023,7 @@ void MainComponent::syncPluginBox()
             otherHeading = true;
         }
 
-        pluginBox.addItem (entry.userAdded ? entry.name + K (" (직접 추가)") : entry.name, (int) i + 1);
+        pluginBox.addItem (pluginItemText (i), (int) i + 1);
 
         if (entry.path == current)
             selected = (int) i + 1;
@@ -3436,6 +3559,7 @@ void MainComponent::showPastSongsMenu()
 
 void MainComponent::loadSong (const juce::File& file)
 {
+    cancelRerecord();
     juce::String error;
 
     if (engine.loadSong (file, error))
@@ -3458,6 +3582,12 @@ void MainComponent::loadSong (const juce::File& file)
 
 void MainComponent::togglePlay()
 {
+    if (rerecordArmed)   // 녹음 중 처음으로 돌아와 기다리는 중: Space가 다시 녹음을 시작한다
+    {
+        toggleRecording();
+        return;
+    }
+
     if (! engine.hasSong())
         return;
 
@@ -3478,6 +3608,7 @@ void MainComponent::toggleRecording()
     if (takeEditor != nullptr)
         takeEditor->stopPreview();
 
+    setRerecordArmed (false);
     juce::String error;
 
     if (! engine.startRecording (recordFolder, error))   // 고친 MIDI로 다시 만드는 중이면 거절한다
@@ -3496,10 +3627,11 @@ void MainComponent::toggleRecording()
     setSongStatus ({}, false);
 }
 
-void MainComponent::finishRecording()
+juce::File MainComponent::endRecording (double& seconds)
 {
     wasRecording = false;   // 다음 타이머에서 한 번 더 마무리하지 않게
-    const double seconds = engine.getRecordedSeconds();
+    seconds = engine.getRecordedSeconds();
+    const auto folder = engine.getRecordingFolder();   // 멈추면 비워지므로 먼저 받아 둔다
     engine.stopRecording();
 
     if (recordStartedPlayback)
@@ -3515,7 +3647,61 @@ void MainComponent::finishRecording()
         applyStems();
     }
 
-    const auto take = engine.getLastTakeFolder();
+    return folder.isDirectory() && folder == engine.getLastTakeFolder() ? folder : juce::File();
+}
+
+// Backspace·처음으로 단추: 곡 맨 앞으로 가서 멈춘다.
+// 녹음 중이면 끊긴 녹음은 휴지통으로 보내고(되살릴 수 있다) 처음에서 기다린다. Space(또는 R)를 누르면 다시 녹음한다.
+void MainComponent::rewindOrRestart()
+{
+    if (! engine.isRecording())
+    {
+        if (engine.isPlaying())
+            engine.pause();
+
+        engine.rewind();
+        return;
+    }
+
+    double seconds = 0.0;
+    const auto aborted = endRecording (seconds);   // 녹음과 함께 곡도 멈춘다
+
+    if (engine.isPlaying())
+        engine.pause();
+
+    engine.rewind();
+    const bool trashed = aborted.isDirectory() && aborted.moveToTrash();
+
+    if (takesOpen)
+        refreshTakes();
+
+    setRerecordArmed (true);
+    setSongStatus (trashed ? K ("처음으로 돌아왔습니다. Space를 누르면 처음부터 다시 녹음합니다. (끊긴 녹음은 휴지통으로)")
+                           : K ("처음으로 돌아왔습니다. Space를 누르면 처음부터 다시 녹음합니다."), false);
+}
+
+void MainComponent::setRerecordArmed (bool armed)
+{
+    rerecordArmed = armed;
+
+    if (! engine.isRecording())
+        recordButton->setContent (IconButton::Icon::record, armed ? K ("Space로 다시 녹음") : K ("녹음"), armed);
+}
+
+// 다시 녹음 대기를 그만둔다(Esc, 다른 곡, 다듬기 창)
+void MainComponent::cancelRerecord()
+{
+    if (! rerecordArmed)
+        return;
+
+    setRerecordArmed (false);
+    setSongStatus ({}, false);
+}
+
+void MainComponent::finishRecording()
+{
+    double seconds = 0.0;
+    const auto take = endRecording (seconds);
 
     if (seconds < 1.0 || ! take.isDirectory())
     {
@@ -3547,6 +3733,9 @@ void MainComponent::refreshTakes()
 
     for (const auto& folder : findRecentTakes (recordFolder, 20))
     {
+        if (engine.isRecording() && folder == engine.getRecordingFolder())   // 지금 녹음 중인 것
+            continue;
+
         TakeInfo info;
 
         if (! info.load (folder) || info.getLengthSeconds() >= 1.0)
@@ -3562,7 +3751,8 @@ void MainComponent::refreshTakes()
 // 다시 만드는 중·드럼 분리 중인 녹음은 건드리지 않는다. 다듬기 창에 열려 있으면 먼저 닫는다.
 bool MainComponent::releaseTake (const juce::File& folder)
 {
-    if ((midiJobBusy && midiJobFolder == folder) || (takeSeparationBusy && takeSeparationFolder == folder))
+    if ((midiJobBusy && midiJobFolder == folder) || (takeSeparationBusy && takeSeparationFolder == folder)
+        || (engine.isRecording() && folder == engine.getRecordingFolder()))
     {
         setSongStatus (K ("작업 중인 녹음은 바꿀 수 없습니다."), true, 6);
         return false;
@@ -3600,10 +3790,21 @@ void MainComponent::renameTake (const juce::File& folder)
 
 void MainComponent::applyTakeName (const juce::File& folder, const juce::String& prefix, const juce::String& name)
 {
+    // 이 녹음의 다듬기 창이 열려 있으면 바꾸던 볼륨·구간을 적어 두었다가 새 이름으로 다시 연다(저장하지 않은 값을 잃지 않게)
+    std::optional<TakeInfo> carry;
+
+    if (takeEditor != nullptr && takeEditor->getTakeFolder() == folder)
+    {
+        TakeInfo state = takeEditor->getTake().info;
+        takeEditor->captureEditState (state);
+        carry = state;
+    }
+
     if (! folder.isDirectory() || ! releaseTake (folder))
         return;
 
-    const auto part = songPartForName (name);
+    const auto clean = cleanTakeName (name);
+    const auto part = songPartForName (clean);
     const auto newName = part.isEmpty() ? prefix : prefix + " - " + part;
     auto target = folder.getSiblingFile (newName);
 
@@ -3613,6 +3814,10 @@ void MainComponent::applyTakeName (const juce::File& folder, const juce::String&
     if (target.getFileName() != folder.getFileName() && ! folder.moveFileTo (target))
     {
         setSongStatus (K ("이름을 바꾸지 못했습니다. 녹음 파일을 쓰는 프로그램(재생기 등)을 닫고 다시 해 보세요."), true, 10);
+
+        if (carry.has_value())
+            reopenTakeEditor (folder, *carry, {});
+
         return;
     }
 
@@ -3620,9 +3825,13 @@ void MainComponent::applyTakeName (const juce::File& folder, const juce::String&
 
     if (info.load (target))
     {
-        info.title = name == info.songName ? juce::String() : name;
+        info.hasTitle = clean != info.songName;   // 비워 두면 '이름 없음'으로 남는다(곡 이름도 보이지 않게)
+        info.title = info.hasTitle ? clean : juce::String();
         info.save (target);
     }
+
+    if (carry.has_value())
+        reopenTakeEditor (target, *carry, {});
 
     if (toastTake == folder)
         hideToast();
@@ -3703,6 +3912,7 @@ void MainComponent::browseForTake()
 
 void MainComponent::openTakeEditor (const juce::File& takeFolder)
 {
+    cancelRerecord();
     closeTakeEditor();
     setSongStatus (K ("녹음을 불러오는 중…"), false);
 
@@ -4366,9 +4576,28 @@ void MainComponent::finishTakeSeparation (const juce::File& folder, bool ok, con
 
 void MainComponent::setSongStatus (const juce::String& text, bool isError, int secondsToShow)
 {
-    songStatus.setColour (juce::Label::textColourId, isError ? ui::red : ui::textDim);
+    songStatusError = isError;
+    songStatus.setColour (juce::Label::textColourId, isError ? ui::red : ui::text);
     songStatus.setText (text, juce::dontSendNotification);
     songStatusUntil = secondsToShow > 0 ? juce::Time::getMillisecondCounter() + (juce::uint32) secondsToShow * 1000u : 0;
+    statusStrip.setVisible (text.isNotEmpty());
+
+    if (text.isNotEmpty())
+    {
+        layoutStatusStrip();
+        statusStrip.toFront (false);
+        statusStrip.repaint();
+    }
+}
+
+// 재생 줄(알림이 떠 있으면 알림) 바로 위, 오른쪽에 글자 길이만큼
+void MainComponent::layoutStatusStrip()
+{
+    const int above = toastTake != juce::File() ? toastArea.getY() - 4 : transportArea.getY();
+    const int textWidth = juce::GlyphArrangement::getStringWidthInt (ui::font (13.5f), songStatus.getText());
+    const int width = juce::jmin (getWidth() - 2 * sidePad, textWidth + 28);
+    statusStrip.setBounds (getWidth() - sidePad - width, above - 38, width, 32);
+    songStatus.setBounds (statusStrip.getLocalBounds().reduced (14, 0));
 }
 
 //==============================================================================

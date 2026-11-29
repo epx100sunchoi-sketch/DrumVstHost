@@ -291,6 +291,7 @@ public:
     bool isRecording() const noexcept                              { return recording.load(); }
     double getRecordedSeconds() const noexcept;
     const juce::File& getLastTakeFolder() const noexcept           { return lastTakeFolder; }
+    const juce::File& getRecordingFolder() const noexcept          { return recordFolder; }   // 녹음 중일 때만
 
     // 고친 연주 MIDI로 드럼 소리를 다시 만든다(TakeMidi.h). 뒤 스레드에서 부른다. 지금 불러온 드럼 VST와 킷, 패드 배치,
     // 드럼 채널 EQ·컴프레서를 그대로 써서 녹음할 때와 같은 자리(플러그인 지연 포함)에 놓는다. 그동안 패드 소리는 나지 않는다.

@@ -102,6 +102,7 @@ bool TakeInfo::load (const juce::File& folder)
     songVolume    = (float) xml->getDoubleAttribute ("songVolume", 0.7);
     latencyMs     = (float) xml->getDoubleAttribute ("latencyMs", -1.0);
     songName      = xml->getStringAttribute ("song");
+    hasTitle      = xml->hasAttribute ("title");
     title         = xml->getStringAttribute ("title");
     recordedAt    = juce::Time (readInt64 (*xml, "recordedAt", 0));
 
@@ -147,7 +148,7 @@ bool TakeInfo::save (const juce::File& folder) const
     xml.setAttribute ("latencyMs", (double) latencyMs);
     xml.setAttribute ("song", songName);
 
-    if (title.isNotEmpty())
+    if (hasTitle)
         xml.setAttribute ("title", title);
     xml.setAttribute ("recordedAt", juce::String (recordedAt.toMilliseconds()));
 
@@ -187,7 +188,18 @@ bool TakeInfo::save (const juce::File& folder) const
 
 juce::String songPartForName (const juce::String& songName)
 {
-    return juce::File::createLegalFileName (songName).substring (0, 50).trimCharactersAtEnd (" .").trimStart();
+    return juce::File::createLegalFileName (cleanTakeName (songName)).substring (0, 50).trimCharactersAtEnd (" .").trimStart();
+}
+
+// 폴더 이름에 탭 같은 제어 문자가 들어가면 이름 바꾸기가 실패한다(표에서 복사해 붙여 넣을 때)
+juce::String cleanTakeName (const juce::String& name)
+{
+    juce::String out;
+
+    for (auto c : name)
+        out += (c < 0x20 || c == 0x7f) ? (juce::juce_wchar) ' ' : c;
+
+    return out.trim();
 }
 
 bool isTakeFolder (const juce::File& folder)

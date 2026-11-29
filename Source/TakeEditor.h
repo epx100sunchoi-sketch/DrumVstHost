@@ -21,6 +21,7 @@ public:
 
     const juce::File& getTakeFolder() const noexcept   { return take->getFolder(); }
     TakePlayer& getTake() const noexcept               { return *take; }
+    void showDrumTonePanelForTest()                    { showDrumTonePanel(); }   // 확인용
     bool hasSongDrums() const noexcept                 { return take->hasSongDrums(); }
     void stopPreview();
 
@@ -47,6 +48,7 @@ public:
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
     void visibilityChanged() override;
+    juce::Array<int> heldKeys;   // 누르고 있는 동안 오는 키 자동 반복은 한 번으로 친다
 
     bool isInterestedInFileDrag (const juce::StringArray& files) override;
     void filesDropped (const juce::StringArray& files, int x, int y) override;

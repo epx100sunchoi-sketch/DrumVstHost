@@ -109,9 +109,18 @@ public:
         const auto screen = juce::Desktop::getInstance().getDisplays().getTotalBounds (true);
 
         if (x != -100000 && screen.contains (juce::Rectangle<int> (x, y, 240, 120)))
+        {
             setTopLeftPosition (x, y);
+
+            // 지난번보다 창이 길면(설정을 펼친 채 시작하는 등) 재생 줄이 작업 표시줄 밑에 숨지 않게 올린다
+            if (const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForRect (getBounds()))
+                if (getBottom() > display->userArea.getBottom())
+                    setTopLeftPosition (x, juce::jmax (display->userArea.getY() + 32, display->userArea.getBottom() - getHeight()));
+        }
         else
+        {
             centreWithSize (getWidth(), getHeight());
+        }
 
         if (auto* peer = getPeer())
             setDarkTitleBar (peer->getNativeHandle());
@@ -125,6 +134,16 @@ public:
     }
 
     MainComponent& getMain() noexcept { return *main; }
+
+    // 창이 켜지거나 다시 앞으로 오면 메인 화면이 키를 받게 한다.
+    // 그러지 않으면 처음에는 창 테두리가 키를 받아, 창 안을 한 번 누르기 전까지 Space·R·Backspace가 듣지 않는다.
+    void activeWindowStatusChanged() override
+    {
+        juce::DocumentWindow::activeWindowStatusChanged();
+
+        if (isActiveWindow() && main != nullptr && main->isShowing() && ! main->hasKeyboardFocus (true))
+            main->grabKeyboardFocus();
+    }
 
     void savePosition()
     {
@@ -2919,11 +2938,26 @@ public:
         if (const auto height = argAfter (args, "--height"); height.isNotEmpty())
             window->getMain().setHeightForTest (height.getIntValue());
 
+        if (const auto drag = argAfter (args, "--drag-height"); drag.isNotEmpty())   // 확인용: 사용자가 창 아래를 끌어 높이를 바꾼 것처럼
+            callOnceAfterDelay (2500, [this, h = drag.getIntValue()]
+            {
+                if (window != nullptr)
+                    window->getMain().setSize (window->getMain().getWidth(), h);
+            });
+
         if (const auto take = argAfter (args, "--open-take"); take.isNotEmpty())
             callOnceAfterDelay (1500, [this, take]
             {
                 if (window != nullptr)
                     window->getMain().openTakeEditor (juce::File (take));
+            });
+
+        if (args.contains ("--tone-balloon"))   // 확인용: 연 다듬기 창의 '드럼 소리' 풍선을 띄운다(뒤에 밀릴 수 있어 밀리초를 받는다)
+            callOnceAfterDelay (juce::jmax (3000, argAfter (args, "--tone-balloon").getIntValue()), [this]
+            {
+                if (window != nullptr)
+                    if (auto* editor = window->getMain().getTakeEditor())
+                        editor->showDrumTonePanelForTest();
             });
 
         if (const auto seconds = argAfter (args, "--record-test"); seconds.isNotEmpty())
