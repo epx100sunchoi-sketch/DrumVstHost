@@ -1406,4 +1406,83 @@ bool writeRawFormat (const std::vector<RawEvent>& events, const TakeInfo& info, 
 
     return true;
 }
+
+//------------------------------------------------------------------------------ 녹음 폴더의 연주를 바꾸는 작업
+namespace
+{
+juce::File currentSource (const juce::File& folder)
+{
+    const auto current = TakeFiles::currentMidiIn (folder);
+    return current.existsAsFile() ? current : TakeFiles::rawMidiIn (folder);
+}
+} // namespace
+
+juce::File snapshotPending (const juce::File& takeFolder)
+{
+    return takeFolder.getChildFile ("ghost snapshot (new).mid");
+}
+
+void commitSnapshot (const juce::File& takeFolder, bool succeeded)
+{
+    const auto pending = snapshotPending (takeFolder);
+
+    if (succeeded && pending.existsAsFile())
+        pending.moveFileTo (TakeFiles::preGhostMidiIn (takeFolder));
+
+    pending.deleteFile();
+}
+
+bool addGhostsFresh (const juce::File& takeFolder, const TakeInfo& info, int amount, Rebuilt& out, juce::String& error)
+{
+    const auto before = TakeFiles::preGhostMidiIn (takeFolder);
+    const bool replacing = before.existsAsFile();
+    const auto source = replacing ? before : currentSource (takeFolder);
+
+    if (! addGhosts (source, info, amount, out, error))
+        return false;
+
+    out.replacedGhosts = replacing;
+
+    if (! replacing)
+        source.copyFileTo (snapshotPending (takeFolder));
+
+    return true;
+}
+
+bool removeGhosts (const juce::File& takeFolder, const TakeInfo& info, Rebuilt& out, juce::String& error)
+{
+    const auto before = TakeFiles::preGhostMidiIn (takeFolder);
+
+    if (! before.existsAsFile())
+    {
+        error = K ("뺄 고스트 노트가 없습니다.");
+        return false;
+    }
+
+    if (! quantizeRaw (before, info, 0.5, 0.0, out, error))   // 세기 0: 아무 음도 옮기지 않고 그대로
+        return false;
+
+    out.replacedGhosts = true;
+    return true;
+}
+
+bool quantizeTake (const juce::File& takeFolder, const TakeInfo& info, double stepBeats, double strength, Rebuilt& out,
+                   juce::String& error, double swing)
+{
+    if (! quantizeRaw (currentSource (takeFolder), info, stepBeats, strength, out, error, swing))
+        return false;
+
+    // 고스트 전 연주도 같이 맞춰 두어야, 나중에 고스트를 다시 골라도 맞춘 박자가 남는다
+    if (const auto before = TakeFiles::preGhostMidiIn (takeFolder); before.existsAsFile())
+    {
+        Rebuilt quantized;
+        juce::String ignored;
+
+        if (quantizeRaw (before, info, stepBeats, strength, quantized, ignored, swing))
+            writeRawFormat (quantized.events, info, TakeFiles::rawMidiIn (takeFolder), snapshotPending (takeFolder), ignored);
+    }
+
+    return true;
+}
+
 } // namespace takemidi

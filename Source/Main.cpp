@@ -847,6 +847,60 @@ private:
         }
 
         {
+            // 고스트 다시 고르기: '많이' 뒤에 '조금'을 고르면 쌓이지 않고 '조금'만 남아야 하고, 박자를 맞춘 뒤 빼면
+            // 고스트는 없고 맞춘 박자는 남아야 한다
+            const auto current = folder.getChildFile (TakeFiles::currentMidi());
+            const auto clear = [&]
+            {
+                current.deleteFile();
+                TakeFiles::preGhostMidiIn (folder).deleteFile();
+                takemidi::commitSnapshot (folder, false);
+            };
+
+            const auto quietSnares = [] (const takemidi::Rebuilt& r)
+            {
+                int quiet = 0;
+
+                for (const auto& ev : r.events)
+                    if (ev.size == 3 && (ev.data[0] & 0xf0) == 0x90 && ev.data[2] > 0 && ev.data[1] == 38 && ev.data[2] <= 45)
+                        ++quiet;
+
+                return quiet;
+            };
+
+            // MainComponent의 작업과 같은 순서: 결과를 지금 연주로 쓰고, 남긴 파일을 확정한다
+            const auto finish = [&] (const takemidi::Rebuilt& r)
+            {
+                juce::String err;
+                const bool ok = takemidi::writeRawFormat (r.events, info, TakeFiles::rawMidiIn (folder), current, err);
+                takemidi::commitSnapshot (folder, ok);
+                return ok;
+            };
+
+            clear();
+            takemidi::Rebuilt original, fresh, many, few, quantized, removed;
+            juce::String err;
+            bool ok = takemidi::quantizeRaw (TakeFiles::rawMidiIn (folder), info, 0.5, 0.0, original, err)
+                   && takemidi::addGhosts (TakeFiles::rawMidiIn (folder), info, 0, fresh, err)
+                   && takemidi::addGhostsFresh (folder, info, 2, many, err) && finish (many)
+                   && takemidi::addGhostsFresh (folder, info, 0, few, err) && finish (few)
+                   && takemidi::quantizeTake (folder, info, 0.5, 1.0, quantized, err) && finish (quantized)
+                   && takemidi::removeGhosts (folder, info, removed, err);
+
+            const double off = ok ? snareOffGrid (removed) : -1.0;
+
+            log ("take midi ghosts replace: " + juce::String (ok ? "ok" : "FAILED " + err) + ", many " + juce::String (many.added)
+                 + ", then few " + juce::String (quietSnares (few)) + " quiet (fresh few " + juce::String (quietSnares (fresh))
+                 + "), removed -> " + juce::String (quietSnares (removed)) + " quiet (recorded " + juce::String (quietSnares (original))
+                 + "), off grid " + juce::String (off, 2) + " ms"
+                 + (ok && ! many.replacedGhosts && few.replacedGhosts && many.added > few.added
+                        && quietSnares (few) == quietSnares (fresh) && quietSnares (removed) == quietSnares (original)
+                        && off >= 0.0 && off < 2.0
+                        ? "  [as expected]" : "  [UNEXPECTED]"));
+            clear();
+        }
+
+        {
             // MIDI 박자 가져오기: 7/8 박자표와 템포 변화가 있어도 박(8분음표)과 마디 첫 박이 정확히 나와야 한다
             juce::MidiFile midi;
             juce::MidiMessageSequence track;

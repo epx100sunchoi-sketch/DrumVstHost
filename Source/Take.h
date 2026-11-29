@@ -24,6 +24,7 @@ inline juce::String midi() { return lang::pick ("연주.mid", "performance.mid")
 inline juce::String rawMidi() { return lang::pick ("연주 원본.mid", "performance (raw).mid"); }
 inline juce::String currentMidi() { return lang::pick ("연주 (고친 뒤).mid", "performance (current).mid"); }
 inline juce::String recordedDrum() { return lang::pick ("드럼 (녹음 그대로).wav", "drums (as recorded).wav"); }
+inline juce::String preGhostMidi() { return lang::pick ("연주 (고스트 전).mid", "performance (before ghosts).mid"); }
 
 // 읽을 때: 다른 언어로 녹음한 폴더도 그대로 읽는다.
 inline juce::File drumIn (const juce::File& folder) { return dataChild (folder, "드럼.wav", "drums.wav"); }
@@ -37,6 +38,9 @@ inline juce::File rawMidiIn (const juce::File& folder) { return dataChild (folde
 // '지금 킷 소리로 다시 만들기'가 이 파일을 쓴다(없으면 연주 원본). '녹음 그대로 되돌리기'가 지운다.
 inline juce::File currentMidiIn (const juce::File& folder) { return dataChild (folder, "연주 (고친 뒤).mid", "performance (current).mid"); }
 inline juce::File recordedDrumIn (const juce::File& folder) { return dataChild (folder, "드럼 (녹음 그대로).wav", "drums (as recorded).wav"); }
+
+// 고스트를 넣기 전의 연주. 고스트를 다시 고르면 이 연주에 새로 넣어 쌓이지 않게 한다(박자를 맞추면 이것도 같이 맞춘다).
+inline juce::File preGhostMidiIn (const juce::File& folder) { return dataChild (folder, "연주 (고스트 전).mid", "performance (before ghosts).mid"); }
 }
 
 struct TakeInfo
@@ -59,6 +63,7 @@ struct TakeInfo
     float editDrum = 1.0f, editSong = 0.7f;
     float editToneLow = 0.0f, editToneMid = 0.0f, editToneHigh = 0.0f;       // 드럼 소리 다듬기(EQ dB)
     float editToneDrive = 0.0f, editToneComp = 0.0f, editToneReverb = 0.0f;  // 드라이브·컴프·리버브(0~1)
+    int editTonePreset = 0;                                                  // 고른 프리셋(노브 더블클릭 기본값)
     float editSongDrums = 1.0f;                   // 원곡에 남길 원곡 드럼(1 = 녹음 그대로, 0 = 뺌)
     int offsetMs = 0;
     juce::int64 trimStart = 0, trimEnd = 0;
@@ -112,6 +117,7 @@ public:
     // 드럼 소리 다듬기(드럼 스템에만). 미리 듣기와 완성본 저장에 똑같이 적용되고, 녹음 파일은 그대로 둔다.
     std::atomic<float> toneLow { 0.0f }, toneMid { 0.0f }, toneHigh { 0.0f };    // EQ dB
     std::atomic<float> toneDrive { 0.0f }, toneComp { 0.0f }, toneReverb { 0.0f };   // 0~1
+    std::atomic<int> tonePreset { 0 };                                                // 고른 프리셋
     bool toneIsNeutral() const noexcept;
 
     // 원곡 드럼(원곡.wav 안에 든 드럼)이 있는지. 있으면 songDrumAmount로 원곡 드럼만 줄이거나 뺄 수 있다.

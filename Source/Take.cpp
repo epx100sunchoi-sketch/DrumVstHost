@@ -116,6 +116,7 @@ bool TakeInfo::load (const juce::File& folder)
         editToneDrive  = (float) edit->getDoubleAttribute ("toneDrive", 0.0);
         editToneComp   = (float) edit->getDoubleAttribute ("toneComp", 0.0);
         editToneReverb = (float) edit->getDoubleAttribute ("toneReverb", 0.0);
+        editTonePreset = juce::jlimit (0, 4, edit->getIntAttribute ("tonePreset", 0));
         offsetMs  = edit->getIntAttribute ("offsetMs", 0);
         trimStart = readInt64 (*edit, "trimStart", 0);
         trimEnd   = readInt64 (*edit, "trimEnd", 0);
@@ -158,6 +159,7 @@ bool TakeInfo::save (const juce::File& folder) const
         edit->setAttribute ("toneDrive", (double) editToneDrive);
         edit->setAttribute ("toneComp", (double) editToneComp);
         edit->setAttribute ("toneReverb", (double) editToneReverb);
+        edit->setAttribute ("tonePreset", editTonePreset);
         edit->setAttribute ("offsetMs", offsetMs);
         edit->setAttribute ("trimStart", juce::String (trimStart));
         edit->setAttribute ("trimEnd", juce::String (trimEnd));
@@ -314,6 +316,7 @@ std::shared_ptr<TakePlayer> TakePlayer::load (const juce::File& folder, juce::St
     take->toneDrive = take->info.editToneDrive;
     take->toneComp = take->info.editToneComp;
     take->toneReverb = take->info.editToneReverb;
+    take->tonePreset = take->info.editTonePreset;
     return take;
 }
 

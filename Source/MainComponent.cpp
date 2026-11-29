@@ -473,9 +473,11 @@ public:
             addChildComponent (knob);
         }
 
+        applyPresetDefaults();
+
         resetButton.setButtonText (K ("원래대로"));
         styleButton (resetButton, K ("노브를 모두 0으로 되돌립니다."));
-        resetButton.onClick = [this] { applyTone (0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f); };
+        resetButton.onClick = [this] { applyPreset (0); };
         addChildComponent (resetButton);
 
         if (fx)
@@ -497,10 +499,8 @@ public:
                     if (safe == nullptr)
                         return;
 
-                    if (result == 1)      safe->applyTone (1.5f, -0.5f, 1.0f, 0.1f, 0.5f, 0.04f);
-                    else if (result == 2) safe->applyTone (3.5f, -2.0f, 1.0f, 0.25f, 0.35f, 0.05f);
-                    else if (result == 3) safe->applyTone (0.0f, -1.5f, 4.0f, 0.1f, 0.25f, 0.08f);
-                    else if (result == 4) safe->applyTone (0.0f, 0.0f, 1.5f, 0.05f, 0.2f, 0.4f);
+                    if (result >= 1 && result <= 4)
+                        safe->applyPreset (result);
                 });
             };
             addChildComponent (presetButton);
@@ -612,23 +612,33 @@ private:
         repaint();
     }
 
-    // 노브 여섯 값을 한 번에 넣는다(프리셋·원래대로). 넣은 값이 각 노브의 더블클릭 기본값이 된다.
-    void applyTone (float low, float mid, float high, float drive, float comp, float reverb)
+    // 노브 값을 프리셋(0 = 원래대로)으로 넣는다. 그 값이 각 노브의 더블클릭 기본값이 되고, 고른 프리셋은 설정에 남는다.
+    void applyPreset (int id)
     {
-        settings.low = low;
-        settings.mid = mid;
-        settings.high = high;
-        settings.drive = drive;
-        settings.comp = comp;
-        settings.reverb = reverb;
+        const auto p = tonePresetValues (id);
+        settings.low = p.low;
+        settings.mid = p.mid;
+        settings.high = p.high;
+        settings.drive = p.drive;
+        settings.comp = p.comp;
+        settings.reverb = p.reverb;
+        settings.preset = id;
 
         for (auto* knob : knobs)
-        {
             knob->refresh();
-            knob->makeCurrentValueDefault();
-        }
 
+        applyPresetDefaults();
         repaint();
+    }
+
+    // 고른 프리셋의 값을 노브의 더블클릭 기본값으로(앱을 다시 켜도 이어지게 노브를 만들 때도 부른다)
+    void applyPresetDefaults()
+    {
+        const auto p = tonePresetValues (settings.preset.load());
+        const float values[] = { p.low, p.mid, p.high, p.drive, p.comp, p.reverb };
+
+        for (int i = 0; i < knobs.size(); ++i)
+            knobs[i]->setDefault (fx ? values[i] : (i == 3 ? p.comp : values[i]));
     }
 
     juce::String name;
@@ -3121,6 +3131,8 @@ void MainComponent::openTakeEditor (const juce::File& takeFolder)
             info.editToneDrive = carried.editToneDrive;
             info.editToneComp = carried.editToneComp;
             info.editToneReverb = carried.editToneReverb;
+            info.editTonePreset = carried.editTonePreset;
+            take->tonePreset = carried.editTonePreset;
             take->toneLow = carried.editToneLow;
             take->toneMid = carried.editToneMid;
             take->toneHigh = carried.editToneHigh;
@@ -3173,11 +3185,20 @@ void MainComponent::openTakeEditor (const juce::File& takeFolder)
                 safe->beginMidiJob (K ("고스트 노트를 넣는 중…"),
                                     [amount] (const TakeInfo& info, const juce::File& takeFolder, takemidi::Rebuilt& out, juce::String& error)
                                     {
-                                        const auto current = TakeFiles::currentMidiIn (takeFolder);
-                                        const auto source = current.existsAsFile() ? current : TakeFiles::rawMidiIn (takeFolder);
-                                        return takemidi::addGhosts (source, info, amount, out, error);
+                                        return takemidi::addGhostsFresh (takeFolder, info, amount, out, error);
                                     },
                                     "ghosts:" + juce::String (amount));
+        };
+
+        editor->onRemoveGhosts = [safe]
+        {
+            if (safe != nullptr)
+                safe->beginMidiJob (K ("고스트 노트를 빼는 중…"),
+                                    [] (const TakeInfo& info, const juce::File& takeFolder, takemidi::Rebuilt& out, juce::String& error)
+                                    {
+                                        return takemidi::removeGhosts (takeFolder, info, out, error);
+                                    },
+                                    "noghosts");
         };
 
         editor->onRestoreRecordedDrums = [safe]
@@ -3259,6 +3280,7 @@ void MainComponent::startMidiRebuild (const juce::File& editedMidi)
 
 // 다듬기 창 '박자 맞추기': 연주를 원곡 박 격자에 끌어당겨, 고친 MIDI와 같은 길로 드럼을 다시 만든다.
 // 지금 상태의 연주(연주 (고친 뒤).mid)가 기준이라 고스트 노트·고친 MIDI 위에도 쌓인다. 처음부터는 '녹음 그대로 되돌리기'로.
+// (고스트 전 연주도 같이 맞춰 두어, 고스트를 다시 골라도 맞춘 박자가 남는다)
 void MainComponent::startMidiQuantize (double stepBeats, double strength, double swing)
 {
     const auto stamp = swing > 0.501 ? "bounce:" + juce::String (stepBeats) + ":" + juce::String (juce::roundToInt (swing * 100.0))
@@ -3267,9 +3289,7 @@ void MainComponent::startMidiQuantize (double stepBeats, double strength, double
     beginMidiJob (K ("박자를 맞추는 중…"),
                   [stepBeats, strength, swing] (const TakeInfo& info, const juce::File& folder, takemidi::Rebuilt& out, juce::String& error)
                   {
-                      const auto current = TakeFiles::currentMidiIn (folder);
-                      const auto source = current.existsAsFile() ? current : TakeFiles::rawMidiIn (folder);
-                      return takemidi::quantizeRaw (source, info, stepBeats, strength, out, error, swing);
+                      return takemidi::quantizeTake (folder, info, stepBeats, strength, out, error, swing);
                   },
                   stamp);
 }
@@ -3315,6 +3335,7 @@ void MainComponent::beginMidiJob (const juce::String& busyText, MidiJobPrepare p
     {
         takemidi::Rebuilt rebuilt;
         juce::String error;
+        takemidi::commitSnapshot (folder, false);   // 앞 작업이 남긴 것이 있으면 버린다
         bool ok = prepare (info, folder, rebuilt, error);
         const auto temp = folder.getChildFile ("drums (rebuilding).wav");
 
@@ -3361,6 +3382,12 @@ void MainComponent::beginMidiJob (const juce::String& busyText, MidiJobPrepare p
                                             folder.getChildFile (TakeFiles::currentMidi()), currentError))
                 DBG (currentError);
         }
+
+        // 고스트 전 연주: 성공했으면 새것으로 확정하고, 고친 MIDI를 가져왔거나 고스트를 뺐으면 없앤다
+        takemidi::commitSnapshot (folder, ok);
+
+        if (ok && (appliedStamp == "edited" || appliedStamp == "noghosts"))
+            TakeFiles::preGhostMidiIn (folder).deleteFile();
 
         temp.deleteFile();
 
@@ -3419,7 +3446,13 @@ void MainComponent::finishMidiRebuild (const juce::File& folder, bool ok, const 
             auto parts = juce::StringArray::fromTokens (onDisk.midiApplied, "|", "");
             parts.removeEmptyStrings();
 
-            if (parts.isEmpty() || parts[parts.size() - 1] != stamp)
+            // 넣었던 고스트를 빼고 새로 만들었으면 옛 고스트 줄은 지운다
+            if (summary.replacedGhosts)
+                for (int i = parts.size(); --i >= 0;)
+                    if (parts[i].startsWith ("ghosts:"))
+                        parts.remove (i);
+
+            if (stamp != "noghosts" && (parts.isEmpty() || parts[parts.size() - 1] != stamp))
                 parts.add (stamp);
 
             onDisk.midiApplied = parts.joinIntoString ("|");
@@ -3468,6 +3501,7 @@ void MainComponent::restoreRecordedDrums()
     }
 
     TakeFiles::currentMidiIn (folder).deleteFile();   // 고친 연주 기록도 처음 상태로 돌아간다
+    TakeFiles::preGhostMidiIn (folder).deleteFile();
 
     {
         TakeInfo onDisk;   // 적용된 보정 기록도 지운다

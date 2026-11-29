@@ -63,7 +63,6 @@ Hi-hat 닫힘 엣지	Hi-hat closed edge
 월\s	/
 일\s	\s
 음악 파일(MP3·WAV·FLAC)을 여기로 끌어다 놓아도 됩니다	You can also drop a music file (MP3, WAV, FLAC) here
- 더블클릭하면 0으로 돌아갑니다.	 Double-click to return to 0.
 끌어서 볼륨을 조절합니다. 더블클릭하면 처음 값으로 돌아갑니다.	Drag to change the volume. Double-click to return to the starting value.
 음소거	Mute
 이 소리만 잠깐 끕니다.	Silences just this sound for now.
@@ -474,7 +473,6 @@ MIDI 파일을 읽을 수 없습니다:\s	Cannot read the MIDI file:\s
 연주는 그대로 두고, 지금 드럼 VST에서 고른 킷 소리로 드럼을 다시 만듭니다. 박자 맞추기나 고친 MIDI로 바꾼 연주가 있으면 그 상태 그대로입니다. 킷이나 드럼 VST를 바꿔 녹음을 다시 들어 보고 싶을 때 쓰세요.	Keeps the performance as it is and rebuilds the drums with the kit chosen in the drum VST now. If the performance was changed by Fix timing or edited MIDI, that state is kept. Use it to hear the take with a different kit or drum VST.
 32분음표	32nd notes
 고스트 노트 넣기…	Add ghost notes…
-세게 친 스네어 사이의 빈 16분음표 자리에 아주 약한 스네어(고스트 노트)를 넣고, 지금 드럼 VST로 드럼을 다시 만듭니다. 마음에 안 들면 '녹음 그대로 되돌리기'를 누르세요.	Adds very quiet snare hits (ghost notes) in the empty 16th-note slots between your strong snare hits, then rebuilds the drums with the current drum VST. If you don't like it, press 'Restore recorded drums'.
 약한 스네어(고스트 노트)를 얼마나 넣을까요?	How many quiet snare ghosts should go in?
 조금: 세게 친 스네어 바로 앞	A few: just before each strong snare
 보통: 세게 친 스네어 앞뒤	Some: before and after each strong snare
@@ -543,3 +541,9 @@ MIDI 박자 넣기	Use MIDI beats
 셔플에 맞춤	following the shuffle
 바운스에 맞춤	following the bounce
 바운스·셔플 연주면 그 리듬 자리에 넣습니다	Follows a swung or shuffled groove
+세게 친 스네어 사이의 빈 16분음표 자리에 아주 약한 스네어(고스트 노트)를 넣고, 지금 드럼 VST로 드럼을 다시 만듭니다. 마음에 안 들면 '녹음 그대로 되돌리기'를 누르세요. 다시 고르면 넣었던 고스트를 빼고 새로 넣습니다.	Adds very quiet snare hits (ghost notes) in the empty 16th-note slots between your strong snare hits, then rebuilds the drums with the current drum VST. If you don't like it, press 'Restore recorded drums'. Choosing again replaces the ghost notes you added before.
+다시 고르면 넣었던 고스트를 빼고 새로 넣습니다	Choosing again replaces the ghosts added before
+고스트 빼기 (넣기 전으로)	Remove ghost notes
+고스트 노트를 빼는 중…	Removing ghost notes…
+뺄 고스트 노트가 없습니다.	There are no ghost notes to remove.
+ 더블클릭하면 고른 프리셋 값(없으면 0)으로 돌아갑니다.	 Double-click to return to the chosen preset (or 0).

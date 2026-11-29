@@ -25,6 +25,24 @@ inline void styleLabel (juce::Label& label, float size, juce::Colour colour)
 }
 
 //==============================================================================
+// 드럼 소리 다듬기 프리셋(믹서와 녹음 다듬기 창이 같이 쓴다). 0 = 원래대로. 순서는 저음·중음·고음·드라이브·컴프·리버브.
+struct TonePreset
+{
+    float low = 0.0f, mid = 0.0f, high = 0.0f, drive = 0.0f, comp = 0.0f, reverb = 0.0f;
+};
+
+inline TonePreset tonePresetValues (int id)
+{
+    switch (id)
+    {
+        case 1:  return { 1.5f, -0.5f, 1.0f, 0.10f, 0.50f, 0.04f };   // 펀치
+        case 2:  return { 3.5f, -2.0f, 1.0f, 0.25f, 0.35f, 0.05f };   // 두껍게
+        case 3:  return { 0.0f, -1.5f, 4.0f, 0.10f, 0.25f, 0.08f };   // 밝게
+        case 4:  return { 0.0f, 0.0f, 1.5f, 0.05f, 0.20f, 0.40f };    // 공간감
+        default: return {};
+    }
+}
+
 // 노브 하나 + 이름 + 현재 값. 가운데 값(0)이면 효과가 없다.
 class ToneKnob final : public juce::Component
 {
@@ -49,7 +67,7 @@ public:
         }
 
         slider.setDoubleClickReturnValue (true, 0.0);
-        slider.setTooltip (tooltip + K (" 더블클릭하면 0으로 돌아갑니다."));
+        slider.setTooltip (tooltip + K (" 더블클릭하면 고른 프리셋 값(없으면 0)으로 돌아갑니다."));
         refresh();
 
         slider.onValueChange = [this]
@@ -72,10 +90,10 @@ public:
         repaint();
     }
 
-    // 프리셋을 고르면 그 값이 더블클릭의 기본값이 된다('원래대로'를 누르면 다시 0)
-    void makeCurrentValueDefault()
+    // 더블클릭하면 돌아갈 값(고른 프리셋의 값, 없으면 0). target과 같은 단위(EQ는 dB, 나머지는 0~1)
+    void setDefault (float value)
     {
-        slider.setDoubleClickReturnValue (true, slider.getValue());
+        slider.setDoubleClickReturnValue (true, bipolar ? (double) value : std::round ((double) value * 100.0));
     }
 
     void resized() override

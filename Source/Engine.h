@@ -18,6 +18,7 @@ struct ChannelSettings
     std::atomic<float> low { 0.0f }, mid { 0.0f }, high { 0.0f };   // dB
     std::atomic<float> comp { 0.0f };                                // 0..1
     std::atomic<float> drive { 0.0f }, reverb { 0.0f };              // 0..1 (드럼 채널에만 노브가 있다)
+    std::atomic<int> preset { 0 };                                   // 고른 소리 다듬기 프리셋(노브 더블클릭 기본값)
     std::atomic<float> peakL { 0.0f }, peakR { 0.0f };               // 마지막으로 읽은 뒤의 최댓값
 
     bool toneIsNeutral() const noexcept

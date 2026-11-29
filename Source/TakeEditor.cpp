@@ -446,9 +446,10 @@ public:
 
         resetButton.setButtonText (K ("원래대로"));
         styleButton (resetButton, K ("노브를 모두 0으로 되돌립니다."));
-        resetButton.onClick = [this] { apply (0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f); };
+        resetButton.onClick = [this] { applyPreset (0); };
         addAndMakeVisible (resetButton);
 
+        applyPresetDefaults();   // 풍선은 열 때마다 새로 만들어지므로 고른 프리셋 기본값을 다시 넣는다
         setSize (496, 58 * 2 + 12 + 30 + 24);
     }
 
@@ -469,20 +470,31 @@ public:
     }
 
 private:
-    void apply (float low, float mid, float high, float drive, float comp, float reverb)
+    void applyPreset (int id)
     {
-        take->toneLow = low;
-        take->toneMid = mid;
-        take->toneHigh = high;
-        take->toneDrive = drive;
-        take->toneComp = comp;
-        take->toneReverb = reverb;
+        const auto p = tonePresetValues (id);
+        take->toneLow = p.low;
+        take->toneMid = p.mid;
+        take->toneHigh = p.high;
+        take->toneDrive = p.drive;
+        take->toneComp = p.comp;
+        take->toneReverb = p.reverb;
+        take->tonePreset = id;
 
         for (auto* knob : knobs)
-        {
             knob->refresh();
-            knob->makeCurrentValueDefault();   // 더블클릭하면 프리셋 값으로 돌아간다
-        }
+
+        applyPresetDefaults();
+    }
+
+    // 고른 프리셋의 값을 노브의 더블클릭 기본값으로
+    void applyPresetDefaults()
+    {
+        const auto p = tonePresetValues (take->tonePreset.load());
+        const float values[] = { p.low, p.mid, p.high, p.drive, p.comp, p.reverb };
+
+        for (int i = 0; i < knobs.size(); ++i)
+            knobs[i]->setDefault (values[i]);
     }
 
     void showPresets()
@@ -500,10 +512,8 @@ private:
             if (safe == nullptr)
                 return;
 
-            if (result == 1)      safe->apply (1.5f, -0.5f, 1.0f, 0.1f, 0.5f, 0.04f);
-            else if (result == 2) safe->apply (3.5f, -2.0f, 1.0f, 0.25f, 0.35f, 0.05f);
-            else if (result == 3) safe->apply (0.0f, -1.5f, 4.0f, 0.1f, 0.25f, 0.08f);
-            else if (result == 4) safe->apply (0.0f, 0.0f, 1.5f, 0.05f, 0.2f, 0.4f);
+            if (result >= 1 && result <= 4)
+                safe->applyPreset (result);
         });
     }
 
@@ -684,7 +694,7 @@ TakeEditor::TakeEditor (Engine& engineToUse, std::shared_ptr<TakePlayer> takeToU
     addChildComponent (rerenderButton);
 
     ghostButton.setButtonText (K ("고스트 노트 넣기…"));
-    styleButton (ghostButton, K ("세게 친 스네어 사이의 빈 16분음표 자리에 아주 약한 스네어(고스트 노트)를 넣고, 지금 드럼 VST로 드럼을 다시 만듭니다. 마음에 안 들면 '녹음 그대로 되돌리기'를 누르세요."));
+    styleButton (ghostButton, K ("세게 친 스네어 사이의 빈 16분음표 자리에 아주 약한 스네어(고스트 노트)를 넣고, 지금 드럼 VST로 드럼을 다시 만듭니다. 마음에 안 들면 '녹음 그대로 되돌리기'를 누르세요. 다시 고르면 넣었던 고스트를 빼고 새로 넣습니다."));
     ghostButton.onClick = [this] { showGhostMenu(); };
     addChildComponent (ghostButton);
 
@@ -797,6 +807,7 @@ void TakeEditor::captureEditState (TakeInfo& info) const
     info.editToneDrive = take->toneDrive.load();
     info.editToneComp = take->toneComp.load();
     info.editToneReverb = take->toneReverb.load();
+    info.editTonePreset = take->tonePreset.load();
     info.offsetMs = juce::roundToInt (timing->getValue());
     info.trimStart = take->trimStart.load();
     info.trimEnd = take->trimEnd.load();
@@ -981,17 +992,30 @@ void TakeEditor::showGhostMenu()
     // 얼마나 넣을지만 고른다. 자리는 앱이 찾는다(세게 친 스네어 둘레의 빈 16분음표 자리).
     juce::PopupMenu menu;
     menu.addSectionHeader (K ("약한 스네어(고스트 노트)를 얼마나 넣을까요?"));
-    menu.addSectionHeader (K ("바운스·셔플 연주면 그 리듬 자리에 넣습니다"));
+    const bool hasGhosts = TakeFiles::preGhostMidiIn (take->getFolder()).existsAsFile();
+    menu.addSectionHeader (hasGhosts ? K ("다시 고르면 넣었던 고스트를 빼고 새로 넣습니다")
+                                     : K ("바운스·셔플 연주면 그 리듬 자리에 넣습니다"));
     menu.addItem (1, K ("조금: 세게 친 스네어 바로 앞"));
     menu.addItem (2, K ("보통: 세게 친 스네어 앞뒤"));
     menu.addItem (3, K ("많이: 빈 16분음표 자리 전부"));
+
+    if (hasGhosts)
+    {
+        menu.addSeparator();
+        menu.addItem (4, K ("고스트 빼기 (넣기 전으로)"), onRemoveGhosts != nullptr);
+    }
 
     juce::Component::SafePointer<TakeEditor> safe (this);
 
     menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (ghostButton), [safe] (int result)
     {
-        if (safe != nullptr && result >= 1 && result <= 3 && ! safe->midiBusy && safe->onAddGhosts != nullptr)
+        if (safe == nullptr || safe->midiBusy)
+            return;
+
+        if (result >= 1 && result <= 3 && safe->onAddGhosts != nullptr)
             safe->onAddGhosts (result - 1);
+        else if (result == 4 && safe->onRemoveGhosts != nullptr)
+            safe->onRemoveGhosts();
     });
 }
 

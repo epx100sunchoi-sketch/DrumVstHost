@@ -81,6 +81,7 @@ struct Rebuilt
     int kept = 0, moved = 0, added = 0, removed = 0, ignored = 0;
     int barOffset = 0;                 // 고친 MIDI가 몇 마디 밀려 있었는지(0이면 그대로)
     int feel = 0;                      // 고스트를 맞춘 리듬 느낌: 0 똑바로, 1 16분 바운스, 2 8분 셔플
+    bool replacedGhosts = false;       // 넣었던 고스트를 빼고 만든 결과(적용 기록에서 옛 고스트 줄을 지운다)
 };
 
 // 고친 MIDI(연주.mid를 이지드러머 등에서 고친 것)를 녹음과 맞춰 드럼 모듈이 보낸 것처럼 되돌린다.
@@ -106,6 +107,16 @@ bool addGhosts (const juce::File& sourceMidi, const TakeInfo&, int amount, Rebui
 // 다시 만들기가 끝날 때마다 '연주 (고친 뒤).mid'를 이렇게 남겨, 킷만 바꿔 다시 만들어도 고친 박자가 유지되게 한다.
 bool writeRawFormat (const std::vector<RawEvent>& events, const TakeInfo&, const juce::File& rawMidi,
                      const juce::File& destination, juce::String& error);
+
+//------------------------------------------------------------------------------ 녹음 폴더의 연주를 바꾸는 작업
+// 고스트를 다시 골라도 쌓이지 않게, 고스트를 넣기 전 연주(TakeFiles::preGhostMidiIn)를 남겨 두고 늘 거기에 새로 넣는다.
+// 남길 파일이 바뀌면 snapshotPending()에 써 두고, 작업이 끝까지 성공한 뒤 commitSnapshot()으로 확정한다.
+juce::File snapshotPending (const juce::File& takeFolder);
+void commitSnapshot (const juce::File& takeFolder, bool succeeded);
+bool addGhostsFresh (const juce::File& takeFolder, const TakeInfo&, int amount, Rebuilt&, juce::String& error);
+bool removeGhosts (const juce::File& takeFolder, const TakeInfo&, Rebuilt&, juce::String& error);
+bool quantizeTake (const juce::File& takeFolder, const TakeInfo&, double stepBeats, double strength, Rebuilt&, juce::String& error,
+                   double swing = 0.5);
 
 // 모듈 음 번호 → General MIDI 드럼 음(-1 = 이 음은 표준 번호로 바꾸지 않는다: 고칠 수 없고 늘 원래대로 남는다)
 int toGeneralMidi (DrumModule::Brand, int moduleNote) noexcept;

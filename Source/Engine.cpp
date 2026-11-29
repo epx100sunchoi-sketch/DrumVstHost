@@ -1936,6 +1936,7 @@ void Engine::loadSettings (juce::PropertiesFile& p)
         c.comp   = (float) juce::jlimit (0.0, 1.0, p.getDoubleValue (prefix + "Comp", 0.0));
         c.drive  = (float) juce::jlimit (0.0, 1.0, p.getDoubleValue (prefix + "Drive", 0.0));
         c.reverb = (float) juce::jlimit (0.0, 1.0, p.getDoubleValue (prefix + "Reverb", 0.0));
+        c.preset = juce::jlimit (0, 4, p.getIntValue (prefix + "Preset", 0));
     };
 
     loadChannel ("drum", drum, 1.0);
@@ -1993,6 +1994,7 @@ void Engine::saveState (juce::PropertiesFile& p)
         p.setValue (prefix + "Comp", (double) c.comp.load());
         p.setValue (prefix + "Drive", (double) c.drive.load());
         p.setValue (prefix + "Reverb", (double) c.reverb.load());
+        p.setValue (prefix + "Preset", c.preset.load());
     };
 
     saveChannel ("drum", drum);
